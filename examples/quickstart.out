@@ -1,0 +1,5 @@
+{"data":{"users":[{"name":"ada","postCount":3,"posts":[{"title":"loops","author":{"name":"ada"}},{"title":"notes","author":{"name":"ada"}}]},{"name":"grace","postCount":1,"posts":[{"title":"compilers","author":{"name":"grace"}}]}]}}
+select "id", "name" from "users" where "name" <> $1 order by "name" asc, "id" asc  ["alan"]
+select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]
+select "id", "title", "author_id", "gql_by" from (select "id", "title", "author_id", "author_id" as "gql_by", row_number() over (partition by "author_id" order by "id" desc) as "gql_n" from "posts" where "author_id" in ($1, $2)) as "gql_t" where "gql_n" <= $3 order by "gql_by", "gql_n"  ["1", "2", 2]
+select "id", "name" from "users" where "id" in ($1, $2) order by "id" asc  ["1", "2"]

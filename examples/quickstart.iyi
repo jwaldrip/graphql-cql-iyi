@@ -1,0 +1,106 @@
+module quickstart
+
+import graphql/dsl::*
+import graphql/engine
+import graphql/testing
+import graphql/execution::{ID, Call, Later}
+import graphql/wire::{Context, GraphQLError}
+import graphql/cql::{graphql_table, graphql_row, Filter, Order}
+import graphql_cql/queries::{Session, CqlContext, all}
+import graphql_cql/relations::{belongs_to, has_many, has_count}
+import graphql_cql/adapter/postgresql::{open}
+import graphql_cql/adapter::{DbStore}
+import db/db/core::{LOG}
+import std/env::{ENV}
+import std/log::{Log, MemoryBackend, Severity}
+
+# Types that name each other share a file: `import` cannot form a cycle.
+class User
+  graphql_type
+  graphql_table "users"
+  graphql_row
+
+  field id : ID
+  field name : String
+
+  has_many posts : Post, foreign_key: "author_id"
+  has_count post_count, of: Post, foreign_key: "author_id"
+end
+
+class Post
+  graphql_type
+  graphql_table "posts"
+  graphql_row
+
+  field id : ID
+  field title : String
+  field author_id : ID
+
+  belongs_to author : User, foreign_key: "author_id"
+end
+
+class Query
+  graphql_type
+
+  @[Field]
+  def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Array(User) | GraphQLError)
+    all(User, info, where, order_by)
+  end
+end
+
+# One per request: it holds the request's loaders.
+class AppCtx
+  getter cql : Session
+
+  def initialize(@cql : Session)
+  end
+end
+
+impl Context for AppCtx
+end
+
+impl CqlContext for AppCtx
+end
+
+def tables(store : DbStore) : Nil
+  [
+    "drop table if exists posts",
+    "drop table if exists users",
+    "create table users (id integer primary key, name text not null)",
+    "create table posts (id integer primary key, author_id integer not null references users, title text not null)",
+    "insert into users values (1, 'ada'), (2, 'grace'), (3, 'alan')",
+    "insert into posts values (1, 1, 'engines'), (2, 1, 'notes'), (3, 1, 'loops'), (4, 2, 'compilers')",
+  ].each do |sql|
+    done = store.db.exec(sql)
+    raise done.message || sql if done.is_a?(Error)
+    nil
+  end
+  nil
+end
+
+url = ENV["DATABASE_URL"]? || "postgres://postgres:postgres@localhost:5432/postgres"
+store = open(url)
+raise "no Postgres at " + url if store.is_a?(Error)
+tables(store)
+
+# The driver's own log shows every statement the query runs.
+log = MemoryBackend.new
+Log.setup(Severity::Info, log)
+LOG.level = Severity::Debug
+
+engine = GraphqlIyi::Engine.build(query: Query.new)
+query = <<-GQL
+  query($skip: String) {
+    users(where: {name: {neq: $skip}}, orderBy: [{name: ASC}]) {
+      name
+      postCount
+      posts(limit: 2, orderBy: [{id: DESC}]) { title author { name } }
+    }
+  }
+  GQL
+answer = GraphqlIyi::Testing.run(engine, query, variables: {"skip" => Std::Json::Any.new("alan")}, context: AppCtx.new(Session.new(store)))
+puts answer.json
+log.entries.each do |e|
+  puts e.data["query"] + "  " + e.data["args"]
+  nil
+end

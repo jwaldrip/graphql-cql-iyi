@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # A file trace cannot see the clock, the toolchain's own files or the
+  # database images, so every command runs again each night.
+  schedule:
+    - cron: "41 9 * * *"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # The stoop action attests the proof store it saves. No cloud trusts this
+  # repository's tokens.
+  id-token: write
+
+env:
+  # Also named in each stoop step's identity-env: iyi and the databases are
+  # outside the checkout, where stoop does not look, so a new version must
+  # change the key.
+  IYI_VERSION: 0.22.0
+  POSTGRES_IMAGE: postgres:17
+  MYSQL_IMAGE: mysql:8.4
+  STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-retries 60
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: cql
+        ports: ["3306:3306"]
+        # Over TCP: the server the image starts first listens on its socket only.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pmysql"
+          --health-interval 2s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@v0
+        with:
+          scope: test
+          identity-env: |
+            IYI_VERSION
+            POSTGRES_IMAGE
+            MYSQL_IMAGE
+      # Not wrapped: they install the toolchain and a library, which a skip
+      # would skip.
+      - name: Install SQLite
+        shell: bash
+        run: sudo apt-get install -y libsqlite3-dev
+      - name: Install iyi
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      # The tests talk to the database services above.
+      - shell: stoop sh --allow-network {0}
+        run: iyi test -p 1
+
+  tidy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@v0
+        with:
+          scope: tidy
+          identity-env: IYI_VERSION
+      # Not wrapped: it installs the toolchain, which a skip would skip.
+      - name: Install iyi
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      - shell: stoop sh {0}
+        run: iyi mod tidy --check
+
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@v0
+        with:
+          scope: format
+          identity-env: IYI_VERSION
+      # Not wrapped: it installs the toolchain, which a skip would skip.
+      - name: Install iyi
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      - shell: stoop sh {0}
+        run: iyi fmt --check .
+
+  # The README's quickstart, built as a consumer outside the package builds it,
+  # prints what the README shows.
+  quickstart:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 2s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@v0
+        with:
+          scope: quickstart
+          identity-env: |
+            IYI_VERSION
+            POSTGRES_IMAGE
+      # Not wrapped: it installs the toolchain, which a skip would skip.
+      - name: Install iyi
+        shell: bash
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      - working-directory: examples
+        shell: stoop sh --allow-network {0}
+        run: iyi run quickstart.iyi | diff quickstart.out -
