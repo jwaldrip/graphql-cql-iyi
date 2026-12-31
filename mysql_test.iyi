@@ -8,6 +8,21 @@ import adapter::{DbStore}
 import adapter/mysql8::{open}
 import fixtures/blog::{seed, ask, answers}
 import fixtures/driver_log::{logged, statements}
+import graphql/cql::{Store}
+import graphql/cql/sql::{Statement}
+import graphql/cql/tree::{Datum}
+
+# How many statements the server holds prepared.
+def held(store : DbStore) : String
+  args = [] of Datum
+  got = store.rows(Statement.new("show global status like 'Prepared_stmt_count'", args))
+  case got
+  when Array
+    got[0][1].to_s
+  else
+    raise got.text
+  end
+end
 
 def database : DbStore
   url = ENV["CQL_MYSQL_URL"]? || "mysql://root:mysql@127.0.0.1:3306/cql"
@@ -15,6 +30,17 @@ def database : DbStore
   raise "no MySQL at " + url if got.is_a?(Error)
   seed(got)
   got
+end
+
+test "no statement stays prepared, however many shapes a client sends" do
+  store = database
+  before = held(store)
+  limit = 1
+  while limit <= 30
+    ask(store, "{ users(limit: " + limit.to_s + ") { id posts(limit: " + limit.to_s + ") { id } } }")
+    limit += 1
+  end
+  assert_eq held(store), before
 end
 
 test "MySQL answers as Postgres does, in as many statements" do
