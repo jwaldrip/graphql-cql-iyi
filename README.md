@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://jwaldrip.github.io/graphql-cql-iyi/"><img src="site/assets/img/readme.jpg" width="100%" alt="graphql-cql-iyi. One statement per relationship."></a>
+  <a href="https://jwaldrip.github.io/graphql-cql-iyi/"><img src="site/assets/img/readme.png" width="100%" alt="graphql-cql-iyi. One statement per relationship. The ids of two users go into one SQL statement, and a count of posts comes back for each."></a>
 </p>
 
 The database half of [graphql-iyi](https://github.com/jwaldrip/graphql-iyi)'s CQL.
