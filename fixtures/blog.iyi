@@ -79,6 +79,11 @@ pub class Profile
   graphql_table "profiles"
   graphql_row
 
+  # Only admins may read a profile's `id`.
+  authorize AppCtx do |ctx|
+    ctx.admin ? Access.all : Access.only("bio", "user")
+  end
+
   field id : ID
   field user_id : ID
   field bio : String
@@ -123,6 +128,11 @@ pub class Query
   @[Field]
   def profiles(info : Call) : Later(Array(Profile) | GraphQLError)
     all(Profile, info)
+  end
+
+  @[Field]
+  def profile(info : Call, id : ID) : Later(Profile?)
+    one(Profile, info, id.value)
   end
 end
 

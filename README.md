@@ -115,7 +115,7 @@ it prints the answer, then each statement the driver ran with its arguments:
 {"data":{"users":[{"name":"ada","postCount":3,"posts":[{"title":"loops","author":{"name":"ada"}},{"title":"notes","author":{"name":"ada"}}]},{"name":"grace","postCount":1,"posts":[{"title":"compilers","author":{"name":"grace"}}]}]}}
 select "id", "name" from "users" where "name" <> $1 order by "name" asc, "id" asc  ["alan"]
 select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]
-select "id", "title", "author_id", "gql_by" from (select "id", "title", "author_id", "author_id" as "gql_by", row_number() over (partition by "author_id" order by "id" desc) as "gql_n" from "posts" where "author_id" in ($1, $2)) as "gql_t" where "gql_n" <= $3 order by "gql_by", "gql_n"  ["1", "2", 2]
+select "id", "title", "author_id", "__cql_by" from (select "id", "title", "author_id", "author_id" as "__cql_by", row_number() over (partition by "author_id" order by "id" desc) as "__cql_n" from "posts" where "author_id" in ($1, $2)) as "__cql_rows" where "__cql_n" <= $3 order by "__cql_by", "__cql_n"  ["1", "2", 2]
 select "id", "name" from "users" where "id" in ($1, $2) order by "id" asc  ["1", "2"]
 ```
 
@@ -163,7 +163,12 @@ mutation, call `session.clear`.
 | `find_by_key(User, session, key)` | one row now, for Relay's `def self.find` |
 
 `paginate` reads one page by keyset. `totalCount` runs one more statement, only
-when it is selected.
+when it is selected. A connection with neither `first` nor `last` reads every
+row, even if only `totalCount` is asked for: to count alone, ask for
+`first: 0`.
+
+`one` refuses a viewer who may not read the key. `find_by_key` has no operation
+to ask, so a Relay `find` that needs that check makes it itself.
 
 To add a condition of your own, such as a tenant, narrow the plan:
 
@@ -186,8 +191,10 @@ parameters, such as `?max_pool_size=10&max_idle_pool_size=10`.
 
 A client's `ID` is bound as text and the database reads it as the column's type:
 
-- Postgres refuses `"abc"` for an integer key, and the client gets `BAD_USER_INPUT`.
-- SQLite matches no row.
+- In a lookup by key, one the column cannot hold, such as `"abc"` for an integer,
+  is a key no row has.
+- In a filter, Postgres refuses it and the client gets `BAD_USER_INPUT`. SQLite
+  matches no row.
 - MySQL compares them as numbers, so `"1abc"` equals 1. Keep that in mind before
   you trust an `ID` against a numeric column.
 
@@ -195,10 +202,20 @@ A database that fails answers `The database could not answer.` The driver's
 message is in `extensions["panic"]`, which `Hooks#on_error` sees and the core
 removes before the response is sent.
 
+A client decides how many different statements there are. The Postgres driver
+keeps a bounded number prepared; on MySQL and SQLite each statement is prepared,
+run and closed.
+
+SQLite keeps a time as text. Store it as RFC 3339 in UTC
+(`2026-01-01T09:00:00Z`), because filters and cursors compare that text.
+
 ## Not here
 
 - Connections on a `has_many`. Root connections only.
 - Composite keys, many-to-many through a join table, and writes.
+- Text keys that only the database's collation calls equal. A relationship joins
+  rows by the key's exact text, so store a key and its foreign keys the same way
+  (MySQL's default collation ignores case).
 - Under MySQL and SQLite, text matching follows the database: see graphql-iyi's
   CQL notes.
 

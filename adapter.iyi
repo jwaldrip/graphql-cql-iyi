@@ -21,10 +21,15 @@ import std/unicode::{Unicode}
 #
 # Every value of a statement is bound as an argument. A client's `ID` is bound
 # as text, and the database reads it as the column's type.
+#
+# A client decides how many different statements there are, so a driver must not
+# keep every one prepared. *keeps_statements* is true only for a driver whose
+# cache is bounded; otherwise each statement is prepared, run and closed.
+# *times_as_text* binds a time as RFC 3339, for a database that keeps it so.
 pub class DbStore
   getter db : Database
 
-  def initialize(@db : Database, @dialect : Dialect, @convert : Proc(DBValue, Datum | GraphQLError), @fault : Proc(DBError, GraphQLError))
+  def initialize(@db : Database, @dialect : Dialect, @convert : Proc(DBValue, Datum | GraphQLError), @fault : Proc(DBError, GraphQLError), @keeps_statements : Bool = false, @times_as_text : Bool = false)
   end
 
   def close : Nil | DBError
@@ -34,11 +39,35 @@ pub class DbStore
   private def read(statement : Statement) : Array(Array(Datum)) | GraphQLError | DBError
     args = [] of DBValue
     statement.args.each do |a|
-      args << a
+      if @times_as_text && a.is_a?(Time)
+        args << text_of(a)
+      else
+        args << a
+      end
       nil
     end
+    return once(statement.text, args) unless @keeps_statements
     @db.query(statement.text, args: args) do |rs|
       collect(rs)
+    end
+  end
+
+  # Whole seconds as `2026-01-01T09:00:00Z`, and only the digits a fraction needs.
+  private def text_of(at : Time) : String
+    nanos = at.nanosecond
+    digits = nanos == 0 ? 0 : (nanos % 1_000_000 == 0 ? 3 : 9)
+    Time::Format::RFC_3339.format(at, digits)
+  end
+
+  private def once(text : String, args : Array(DBValue)) : Array(Array(Datum)) | GraphQLError | DBError
+    @db.retry do
+      @db.using_connection do |connection|
+        prepared = connection.build_prepared_statement(text)!
+        defer prepared.close
+        prepared.query(args: args) do |rs|
+          collect(rs)
+        end
+      end
     end
   end
 

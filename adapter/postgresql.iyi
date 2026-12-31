@@ -17,7 +17,8 @@ import std/text
 
 # The store over a Postgres pool you opened.
 pub def on(db : Database) : DbStore
-  DbStore.new(db, Postgres.new, ->(v : DBValue) { value(v) }, ->(e : DBError) { fault(e) })
+  # The driver keeps at most `statement_cache_capacity` statements prepared.
+  DbStore.new(db, Postgres.new, ->(v : DBValue) { value(v) }, ->(e : DBError) { fault(e) }, keeps_statements: true)
 end
 
 # Opens a pool for a `postgres://` URL. Pool sizes are URL parameters, such as

@@ -104,17 +104,27 @@ test "filters, relationships and pages answer what the database holds" do
   end
 end
 
-test "a lookup by key batches, and an ID that is no number is refused" do
+test "lookups by key batch, and a key the column cannot hold is only absent" do
   store = database
   log = logged
   assert_eq ask(store, "{ a: user(id: \"1\") { name } b: user(id: \"2\") { name } c: user(id: \"999\") { name } }"), %({"data":{"a":{"name":"user1"},"b":{"name":"user2"},"c":null}})
   assert_eq statements(log).size, 1
-  bad = ask(store, "{ user(id: \"abc\") { name } }")
-  assert bad.includes?("A value does not fit its column."), bad
-  assert bad.includes?("BAD_USER_INPUT"), bad
-  assert !bad.includes?("integer"), bad
+  assert_eq ask(store, "{ a: user(id: \"1\") { name } b: user(id: \"abc\") { name } }"), %({"data":{"a":{"name":"user1"},"b":null}})
   listed = ask(store, "{ users(where: {id: {eq: \"1 or 1=1\"}}) { name } }")
+  assert listed.includes?("A value does not fit its column."), listed
   assert listed.includes?("BAD_USER_INPUT"), listed
+  assert !listed.includes?("integer"), listed
+end
+
+test "a lookup by a key the viewer may not read is refused before it runs" do
+  store = database
+  log = logged
+  no = ask(store, "{ profile(id: \"1\") { bio } }", admin: false)
+  assert no.includes?("Not allowed to read id."), no
+  assert_eq statements(log).size, 0
+  assert_eq ask(store, "{ profile(id: \"1\") { bio } }"), %({"data":{"profile":{"bio":"bio10"}}})
+  # A `belongs_to` follows the row's own key, which the client did not name.
+  assert_eq ask(store, "{ posts(where: {id: {in: [\"1\"]}}) { author { name } } }", admin: false), %({"data":{"posts":[{"author":{"name":"user1"}}]}})
 end
 
 test "has_many is limited per parent, by the request and by the relationship" do

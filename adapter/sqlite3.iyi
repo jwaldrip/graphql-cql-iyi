@@ -12,8 +12,11 @@ import adapter::{DbStore, datum, unanswered}
 
 # The store over a SQLite pool you opened. A program that imports this links
 # `libsqlite3`.
+#
+# SQLite keeps a time as text. Store it as RFC 3339 in UTC
+# (`2026-01-01T09:00:00Z`): filters and cursors compare that text.
 pub def on(db : Database) : DbStore
-  DbStore.new(db, SQLite.new, ->(v : DBValue) { datum(v) }, ->(e : DBError) { unanswered(e.message || "") })
+  DbStore.new(db, SQLite.new, ->(v : DBValue) { datum(v) }, ->(e : DBError) { unanswered(e.message || "") }, times_as_text: true)
 end
 
 # Opens a pool for a `sqlite3:` URL.

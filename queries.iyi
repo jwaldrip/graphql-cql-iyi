@@ -9,6 +9,7 @@ pub import graphql/dsl
 import graphql/cql::{Store, Filter, Order, plan, unchecked, fetch}
 import graphql/cql/query::{Plan, Paged}
 import graphql/cql/tree::{Datum}
+import graphql/cql/sql::{Dialect}
 import graphql/execution::{Call, Exec, Loader, Later}
 import graphql/wire::{GraphQLError}
 import graphql/dsl::{Page}
@@ -164,15 +165,29 @@ private def total(store : Store, paged : Paged) : Int32
 end
 
 # The row of *t* whose key is *key*, batched with every other lookup of *t* in
-# the operation: `user(id:)`, and each `belongs_to` that points at it.
+# the operation: `user(id:)`. A viewer who may not read the key is `FORBIDDEN`,
+# as a filter on it would be. A key the column cannot hold is a key no row has.
 pub def one(t : T.class, info : Call, key : String) : Later(T?) forall T
+  orders : Array(Order(T))? = nil
+  query = plan(T, info, nil, orders)
+  return refused_one(t, query) if query.is_a?(GraphQLError)
+  name = T.gql_table.key
+  return refused_one(t, GraphQLError.new("Not allowed to read " + name + ".", "FORBIDDEN")) unless query.access.allows?(name)
+  linked(t, info, key)
+end
+
+# :nodoc: the same for a foreign key a row holds itself, as `belongs_to` has:
+# the client named nothing, so no key is checked.
+pub def linked(t : T.class, info : Call, key : String) : Later(T?) forall T
   s = session(info)
-  if s.is_a?(GraphQLError)
-    failed = Later(T?).new
-    failed.fail(s)
-    return failed
-  end
+  return refused_one(t, s) if s.is_a?(GraphQLError)
   batched(s, info, key, t)
+end
+
+private def refused_one(t : T.class, error : GraphQLError) : Later(T?) forall T
+  failed = Later(T?).new
+  failed.fail(error)
+  failed
 end
 
 private def batched(s : Session, info : Call, key : String, t : T.class) : Later(T?) forall T
@@ -189,7 +204,8 @@ end
 pub def by_keys(store : Store, keys : Array(String), t : T.class) : Hash(String, T) | GraphQLError forall T
   table = T.gql_table
   found = {} of String => T
-  most = chunk(store)
+  most = room(store.dialect, unchecked(T), 0)
+  return most if most.is_a?(GraphQLError)
   at = 0
   while at < keys.size
     values = [] of Datum
@@ -197,14 +213,33 @@ pub def by_keys(store : Store, keys : Array(String), t : T.class) : Hash(String,
       values << keys[at]
       at += 1
     end
-    statement = unchecked(T).restrict(table.key, values).statement(store.dialect)
-    return statement if statement.is_a?(GraphQLError)
-    rows = fetch(store, statement, T)
+    rows = keyed_rows(store, values, t)
     return rows if rows.is_a?(GraphQLError)
     rows.each do |row|
       found[key_of(row.gql_datum(table.key))] = row
       nil
     end
+  end
+  found
+end
+
+# One key the column cannot hold, such as "abc" against an integer, fails a
+# whole statement: the keys are then asked one at a time, and that one is absent.
+private def keyed_rows(store : Store, values : Array(Datum), t : T.class) : Array(T) | GraphQLError forall T
+  statement = unchecked(T).restrict(T.gql_table.key, values).statement(store.dialect)
+  return statement if statement.is_a?(GraphQLError)
+  rows = fetch(store, statement, T)
+  return rows unless rows.is_a?(GraphQLError) && rows.code == "BAD_USER_INPUT"
+  found = [] of T
+  return found if values.size == 1
+  values.each do |value|
+    got = keyed_rows(store, [value] of Datum, t)
+    return got if got.is_a?(GraphQLError)
+    got.each do |row|
+      found << row
+      nil
+    end
+    nil
   end
   found
 end
@@ -220,11 +255,15 @@ pub def find_by_key(t : T.class, cql : Session, key : String) : T | GraphQLError
   got[key]?
 end
 
-# :nodoc: the most keys one batched statement binds, leaving room for a filter.
-pub def chunk(store : Store) : Int32
-  dialect = store.dialect
-  room = dialect.max_params - 1000
-  dialect.max_in < room ? dialect.max_in : room
+# :nodoc: the most keys one statement of *query* can hold beside what it already
+# binds and *extra* more.
+pub def room(dialect : Dialect, query : Plan, extra : Int32) : Int32 | GraphQLError
+  own = query.statement(dialect)
+  return own if own.is_a?(GraphQLError)
+  free = dialect.max_params - own.args.size - extra
+  most = dialect.max_in < free ? dialect.max_in : free
+  return GraphQLError.new("The filter binds more values than the database takes.", "BAD_USER_INPUT") if most < 1
+  most
 end
 
 # :nodoc: a key as text, so a parent's `ID` of "1" meets a column's 1.

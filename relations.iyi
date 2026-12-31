@@ -13,7 +13,7 @@ import graphql/cql/sql::{Dialect, Statement, Sql}
 import graphql/cql/tree::{Datum, Op, Where, Compare, Record}
 import graphql/execution::{Call, Loader, Later}
 import graphql/wire::{GraphQLError}
-import queries::{Session, session, one, chunk, key_of}
+import queries::{Session, session, linked, room, key_of}
 import std/json::{Any}
 
 # Relationships between `graphql_table` types, each batched: however many
@@ -149,7 +149,7 @@ pub def parent(t : T.class, info : Call, value : Datum) : Later(T?) forall T
     none.fill(nil)
     return none
   end
-  one(T, info, key_of(value))
+  linked(T, info, key_of(value))
 end
 
 # :nodoc:
@@ -201,7 +201,8 @@ end
 
 private def grouped(store : Store, query : Plan, foreign_key : String, limit : Int32?, keys : Array(String), t : T.class) : Hash(String, Array(T)) | GraphQLError forall T
   found = {} of String => Array(T)
-  most = chunk(store)
+  most = room(store.dialect, query, limit ? 1 : 0)
+  return most if most.is_a?(GraphQLError)
   at = 0
   while at < keys.size
     values = [] of Datum
@@ -245,32 +246,32 @@ pub def windowed(dialect : Dialect, query : Plan, foreign_key : String, limit : 
   s.text("select ")
   s.names(columns)
   s.text(", ")
-  s.name("gql_by")
+  s.name("__cql_by")
   s.text(" from (select ")
   s.names(columns)
   s.text(", ")
   s.name(foreign_key)
   s.text(" as ")
-  s.name("gql_by")
+  s.name("__cql_by")
   s.text(", row_number() over (partition by ")
   s.name(foreign_key)
   s.order_by(query.order)
   s.text(") as ")
-  s.name("gql_n")
+  s.name("__cql_n")
   s.text(" from ")
   s.table(query.table.name)
   s.text(" where ")
   s.condition(query.where)
   s.text(") as ")
-  s.name("gql_t")
+  s.name("__cql_rows")
   s.text(" where ")
-  s.name("gql_n")
+  s.name("__cql_n")
   s.text(" <= ")
   s.bind(limit.to_i64)
   s.text(" order by ")
-  s.name("gql_by")
+  s.name("__cql_by")
   s.text(", ")
-  s.name("gql_n")
+  s.name("__cql_n")
   s.statement
 end
 
@@ -317,7 +318,8 @@ end
 
 private def summed(store : Store, query : Plan, foreign_key : String, function : Aggregate?, field : String?, keys : Array(String)) : Hash(String, Datum) | GraphQLError
   found = {} of String => Datum
-  most = chunk(store)
+  most = room(store.dialect, query, 0)
+  return most if most.is_a?(GraphQLError)
   at = 0
   while at < keys.size
     values = [] of Datum
@@ -344,6 +346,7 @@ end
 
 # :nodoc: MySQL answers `sum` as a decimal, which arrives as a float.
 pub def whole(d : Datum) : Datum
-  return d unless d.is_a?(Float64) && d == d.floor && d.abs < 9.0e15
+  # Past 2 to the 53rd a float no longer holds every whole number.
+  return d unless d.is_a?(Float64) && d == d.floor && d.abs < 9007199254740992.0
   d.to_i64
 end
