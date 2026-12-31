@@ -1,0 +1,349 @@
+module relations
+
+pub import graphql/cql
+pub import graphql/execution
+pub import graphql/wire
+pub import graphql/dsl
+pub import queries
+
+import graphql/cql::{Store, Filter, Order, plan}
+import graphql/cql/model::{Table, read}
+import graphql/cql/query::{Plan, Aggregate}
+import graphql/cql/sql::{Dialect, Statement, Sql}
+import graphql/cql/tree::{Datum, Op, Where, Compare, Record}
+import graphql/execution::{Call, Loader, Later}
+import graphql/wire::{GraphQLError}
+import queries::{Session, session, one, chunk, key_of}
+import std/json::{Any}
+
+# Relationships between `graphql_table` types, each batched: however many
+# parents an operation holds, a relationship is one statement per set of
+# arguments. A foreign key is a column name; it need not be a GraphQL field,
+# except for `belongs_to`, which reads it off the object.
+#
+#     class User
+#       graphql_type
+#       graphql_table "users"
+#       graphql_row
+#       field id : ID
+#       has_many posts : Post, foreign_key: "author_id"
+#       has_one profile : Profile?, foreign_key: "user_id"
+#       has_count post_count, of: Post, foreign_key: "author_id"
+#     end
+#
+#     class Post
+#       graphql_type
+#       graphql_table "posts"
+#       graphql_row
+#       field id : ID
+#       field author_id : ID
+#       belongs_to author : User, foreign_key: "author_id"
+#     end
+
+# `belongs_to author : User, foreign_key: "author_id"`: the row whose key is in
+# this row's *foreign_key* column, which must be a stored field. `User?` is
+# nullable; `User` errors when no row answers.
+pub macro belongs_to(field, foreign_key)
+  {% if field.type.is_a?(Union) %}
+    @[::GraphqlIyi::Dsl::Field]
+    def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type.types[0] }}?)
+      ::GraphqlCqlIyi::Relations.parent({{ field.type.types[0] }}, info, ::GraphqlCqlIyi::Relations.value_of(self, {{ @type.name.split("::").last.id }}.gql_table, {{ foreign_key }}))
+    end
+  {% else %}
+    @[::GraphqlIyi::Dsl::Field]
+    def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type }} | ::GraphqlIyi::Wire::GraphQLError)
+      ::GraphqlCqlIyi::Relations.required(::GraphqlCqlIyi::Relations.parent({{ field.type }}, info, ::GraphqlCqlIyi::Relations.value_of(self, {{ @type.name.split("::").last.id }}.gql_table, {{ foreign_key }})))
+    end
+  {% end %}
+end
+
+# `has_many posts : Post, foreign_key: "author_id"`: the rows whose
+# *foreign_key* column holds this row's key, as `[Post!]!` with `where`,
+# `orderBy` and `limit` arguments. `limit:` here caps what each parent gets.
+pub macro has_many(field, foreign_key, limit = nil)
+  @[::GraphqlIyi::Dsl::Field]
+  def {{ field.var }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ field.type }})? = nil, order_by : ::Array(::GraphqlIyi::Cql::Order({{ field.type }}))? = nil, limit : ::Int32? = nil) : ::GraphqlIyi::Execution::Later(::Array({{ field.type }}))
+    ::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where, order_by, ::GraphqlCqlIyi::Relations.capped(limit, {{ limit }}))
+  end
+end
+
+# `has_one profile : Profile?, foreign_key: "user_id"`: the first row, by key,
+# whose *foreign_key* column holds this row's key. `Profile` errors when none
+# does.
+pub macro has_one(field, foreign_key)
+  {% if field.type.is_a?(Union) %}
+    @[::GraphqlIyi::Dsl::Field]
+    def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type.types[0] }}?)
+      ::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type.types[0] }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1))
+    end
+  {% else %}
+    @[::GraphqlIyi::Dsl::Field]
+    def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type }} | ::GraphqlIyi::Wire::GraphQLError)
+      ::GraphqlCqlIyi::Relations.required(::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1)))
+    end
+  {% end %}
+end
+
+# `has_count post_count, of: Post, foreign_key: "author_id"`: how many rows of
+# *of* point here, as `Int!` with a `where` argument. Counted only when
+# selected, in one statement for every parent.
+pub macro has_count(name, of, foreign_key)
+  @[::GraphqlIyi::Dsl::Field]
+  def {{ name.id }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ of }})? = nil) : ::GraphqlIyi::Execution::Later(::Int32 | ::GraphqlIyi::Wire::GraphQLError)
+    ::GraphqlCqlIyi::Relations.count({{ of }}, info, {{ @type.name.split("::").last + "." + name.id.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where)
+  end
+end
+
+# `has_sum total : Int64?, of: Post, field: "score", foreign_key: "author_id"`.
+# The field is the GraphQL name, and a viewer who may not read it gets
+# `FORBIDDEN`. Declare it nilable: no rows sum to null.
+pub macro has_sum(decl, of, field, foreign_key)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Sum)
+end
+
+pub macro has_avg(decl, of, field, foreign_key)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Avg)
+end
+
+pub macro has_min(decl, of, field, foreign_key)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Min)
+end
+
+pub macro has_max(decl, of, field, foreign_key)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Max)
+end
+
+# :nodoc:
+pub macro aggregate_field(owner, name, type, of, field, foreign_key, function)
+  @[::GraphqlIyi::Dsl::Field]
+  def {{ name }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ of }})? = nil) : ::GraphqlIyi::Execution::Later({{ type }} | ::GraphqlIyi::Wire::GraphQLError)
+    got = ::GraphqlCqlIyi::Relations.aggregate({{ of }}, info, {{ owner.stringify + "." + name.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ owner }}.gql_table), {{ foreign_key }}, where, {{ function }}, {{ field }})
+    got.map { |d| ::GraphqlIyi::Cql::Model.read({{ type }}, ::GraphqlCqlIyi::Relations.whole(d)) }
+  end
+end
+
+# :nodoc: the value of the stored field in *column*.
+pub def value_of(row : Record, table : Table, column : String) : Datum
+  table.columns.each do |c|
+    return row.gql_datum(c.name) if c.column == column
+  end
+  raise "cql: no stored field of " + table.name + " is in the column `" + column + "`: add it as a `field`"
+end
+
+# :nodoc:
+pub def value_of_key(row : Record, table : Table) : Datum
+  row.gql_datum(table.key)
+end
+
+# :nodoc: what a client asked for, within the relationship's own cap.
+pub def capped(asked : Int32?, most : Int32?) : Int32?
+  return asked if most.nil?
+  return most if asked.nil?
+  asked < most ? asked : most
+end
+
+# :nodoc:
+pub def parent(t : T.class, info : Call, value : Datum) : Later(T?) forall T
+  if value.nil?
+    none = Later(T?).new
+    none.fill(nil)
+    return none
+  end
+  one(T, info, key_of(value))
+end
+
+# :nodoc:
+pub def required(found : Later(T?)) : Later(T | GraphQLError) forall T
+  found.map { |v| present(v) }
+end
+
+private def present(v : T?) : T | GraphQLError forall T
+  v.nil? ? GraphQLError.new("The related row does not exist.", "INTERNAL_SERVER_ERROR") : v
+end
+
+# :nodoc:
+pub def first_of(found : Later(Array(T))) : Later(T?) forall T
+  found.map { |rows| rows.first? }
+end
+
+# :nodoc: the rows of *t* for this parent, batched with every other parent that
+# asked *relation* with the same arguments.
+pub def many(t : T.class, info : Call, relation : String, key : Datum, foreign_key : String, where : Filter(T)?, order_by : Array(Order(T))?, limit : Int32?) : Later(Array(T)) forall T
+  s = session(info)
+  return refused_many(t, s) if s.is_a?(GraphQLError)
+  query = plan(T, info, where, order_by)
+  return refused_many(t, query) if query.is_a?(GraphQLError)
+  return refused_many(t, GraphQLError.new("`limit` must not be negative.", "BAD_USER_INPUT")) if limit && limit < 0
+  if key.nil?
+    none = Later(Array(T)).new
+    none.fill([] of T)
+    return none
+  end
+  name = relation + " " + Any.new(info.args).to_json
+  group_load(s, info, name, query, foreign_key, limit, key_of(key), t)
+end
+
+private def refused_many(t : T.class, error : GraphQLError) : Later(Array(T)) forall T
+  failed = Later(Array(T)).new
+  failed.fail(error)
+  failed
+end
+
+private def group_load(s : Session, info : Call, name : String, query : Plan, foreign_key : String, limit : Int32?, key : String, t : T.class) : Later(Array(T)) forall T
+  store = s.store
+  loader = s.loader(info, name) { group_loader(store, query, foreign_key, limit, t) }
+  loader.load(key).map { |rows| rows || ([] of T) }
+end
+
+private def group_loader(store : Store, query : Plan, foreign_key : String, limit : Int32?, t : T.class) : Loader(String, Array(T)) forall T
+  Loader(String, Array(T)).new { |keys| grouped(store, query, foreign_key, limit, keys, t) }
+end
+
+private def grouped(store : Store, query : Plan, foreign_key : String, limit : Int32?, keys : Array(String), t : T.class) : Hash(String, Array(T)) | GraphQLError forall T
+  found = {} of String => Array(T)
+  most = chunk(store)
+  at = 0
+  while at < keys.size
+    values = [] of Datum
+    while at < keys.size && values.size < most
+      values << keys[at]
+      at += 1
+    end
+    cut = keyed(query, foreign_key, values)
+    statement = limit ? windowed(store.dialect, cut, foreign_key, limit) : cut.statement(store.dialect, also: [foreign_key])
+    return statement if statement.is_a?(GraphQLError)
+    rows = store.rows(statement)
+    return rows if rows.is_a?(GraphQLError)
+    rows.each do |cells|
+      row = T.gql_record(cells)
+      return row if row.is_a?(GraphQLError)
+      owner = key_of(cells[cells.size - 1])
+      list = found[owner]?
+      if list
+        list << row
+      else
+        found[owner] = [row] of T
+      end
+      nil
+    end
+  end
+  found
+end
+
+# *query* and `column in (values)`.
+private def keyed(query : Plan, column : String, values : Array(Datum)) : Plan
+  parts = [Compare.new("", Op::In, values, column)] of Where
+  query.restrict(parts[0])
+end
+
+# `limit` rows of each parent: rows are numbered within their foreign key, in
+# the query's order, and the numbers past *limit* are cut. Needs window
+# functions: Postgres, MySQL 8, MariaDB 10.2, SQLite 3.25.
+pub def windowed(dialect : Dialect, query : Plan, foreign_key : String, limit : Int32) : Statement | GraphQLError
+  columns = query.table.columns.map { |c| c.column }
+  s = Sql.new(dialect)
+  s.text("select ")
+  s.names(columns)
+  s.text(", ")
+  s.name("gql_by")
+  s.text(" from (select ")
+  s.names(columns)
+  s.text(", ")
+  s.name(foreign_key)
+  s.text(" as ")
+  s.name("gql_by")
+  s.text(", row_number() over (partition by ")
+  s.name(foreign_key)
+  s.order_by(query.order)
+  s.text(") as ")
+  s.name("gql_n")
+  s.text(" from ")
+  s.table(query.table.name)
+  s.text(" where ")
+  s.condition(query.where)
+  s.text(") as ")
+  s.name("gql_t")
+  s.text(" where ")
+  s.name("gql_n")
+  s.text(" <= ")
+  s.bind(limit.to_i64)
+  s.text(" order by ")
+  s.name("gql_by")
+  s.text(", ")
+  s.name("gql_n")
+  s.statement
+end
+
+# :nodoc:
+pub def count(t : T.class, info : Call, relation : String, key : Datum, foreign_key : String, where : Filter(T)?) : Later(Int32 | GraphQLError) forall T
+  got = totals(t, info, relation, key, foreign_key, where, nil, nil)
+  got.map { |d| d.nil? ? 0 : read(Int32, whole(d)) }
+end
+
+# :nodoc:
+pub def aggregate(t : T.class, info : Call, relation : String, key : Datum, foreign_key : String, where : Filter(T)?, function : Aggregate, field : String) : Later(Datum) forall T
+  totals(t, info, relation, key, foreign_key, where, function, field)
+end
+
+private def totals(t : T.class, info : Call, relation : String, key : Datum, foreign_key : String, where : Filter(T)?, function : Aggregate?, field : String?) : Later(Datum) forall T
+  s = session(info)
+  return refused(s) if s.is_a?(GraphQLError)
+  orders : Array(Order(T))? = nil
+  query = plan(T, info, where, orders)
+  return refused(query) if query.is_a?(GraphQLError)
+  if key.nil?
+    none = Later(Datum).new
+    none.fill(nil)
+    return none
+  end
+  total_load(s, info, relation + " " + Any.new(info.args).to_json, query, foreign_key, function, field, key_of(key))
+end
+
+private def refused(error : GraphQLError) : Later(Datum)
+  failed = Later(Datum).new
+  failed.fail(error)
+  failed
+end
+
+private def total_load(s : Session, info : Call, name : String, query : Plan, foreign_key : String, function : Aggregate?, field : String?, key : String) : Later(Datum)
+  store = s.store
+  loader = s.loader(info, name) { total_loader(store, query, foreign_key, function, field) }
+  loader.load(key).map { |d| d }
+end
+
+private def total_loader(store : Store, query : Plan, foreign_key : String, function : Aggregate?, field : String?) : Loader(String, Datum)
+  Loader(String, Datum).new { |keys| summed(store, query, foreign_key, function, field, keys) }
+end
+
+private def summed(store : Store, query : Plan, foreign_key : String, function : Aggregate?, field : String?, keys : Array(String)) : Hash(String, Datum) | GraphQLError
+  found = {} of String => Datum
+  most = chunk(store)
+  at = 0
+  while at < keys.size
+    values = [] of Datum
+    while at < keys.size && values.size < most
+      values << keys[at]
+      at += 1
+    end
+    cut = keyed(query, foreign_key, values)
+    statement = if function && field
+                  cut.aggregate(store.dialect, function, field, by: foreign_key)
+                else
+                  cut.count(store.dialect, by: foreign_key)
+                end
+    return statement if statement.is_a?(GraphQLError)
+    rows = store.rows(statement)
+    return rows if rows.is_a?(GraphQLError)
+    rows.each do |row|
+      found[key_of(row[0])] = row[1]
+      nil
+    end
+  end
+  found
+end
+
+# :nodoc: MySQL answers `sum` as a decimal, which arrives as a float.
+pub def whole(d : Datum) : Datum
+  return d unless d.is_a?(Float64) && d == d.floor && d.abs < 9.0e15
+  d.to_i64
+end

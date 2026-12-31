@@ -1,0 +1,174 @@
+module fixtures/blog
+
+# The schema the database tests share, written as an application would write it,
+# with the same statements and data for each database.
+
+import graphql/dsl::*
+import graphql/engine
+import graphql/testing
+import std/json::{JSON, Any}
+import graphql/execution::{ID, Call, Later}
+import graphql/wire::{Context, GraphQLError}
+import graphql/relay::{Connection}
+import graphql/cql::{graphql_table, graphql_row, Filter, Order, plan, Store}
+import graphql/cql/tree::{Compare, Where, Op, Datum}
+import queries::{Session, CqlContext, all, from_plan, paginate, one}
+import relations::{belongs_to, has_many, has_one, has_count, has_sum, has_avg, has_min, has_max}
+import adapter::{DbStore}
+
+pub class AppCtx
+  getter cql : Session
+  getter admin : Bool
+
+  def initialize(@cql : Session, @admin : Bool)
+  end
+end
+
+impl Context for AppCtx
+end
+
+impl CqlContext for AppCtx
+end
+
+pub class User
+  graphql_type
+  graphql_table "users"
+  graphql_row
+
+  # `email` is for admins only.
+  authorize AppCtx do |ctx|
+    ctx.admin ? Access.all : Access.only("id", "name", "age", "posts", "topPosts", "firstPost", "profile", "postCount", "scoreSum", "scoreAvg", "firstTitle", "topScore")
+  end
+
+  field id : ID
+  field name : String
+  field age : Int32
+  field email : String?
+
+  has_many posts : Post, foreign_key: "author_id"
+  has_many top_posts : Post, foreign_key: "author_id", limit: 2
+  has_one first_post : Post?, foreign_key: "author_id"
+  has_one profile : Profile?, foreign_key: "user_id"
+  has_count post_count, of: Post, foreign_key: "author_id"
+  has_sum score_sum : Int32?, of: Post, field: "score", foreign_key: "author_id"
+  has_avg score_avg : Float64?, of: Post, field: "score", foreign_key: "author_id"
+  has_min first_title : String?, of: Post, field: "title", foreign_key: "author_id"
+  has_max top_score : Int32?, of: Post, field: "score", foreign_key: "author_id"
+end
+
+pub class Post
+  graphql_type
+  graphql_table "posts"
+  graphql_row
+
+  field id : ID
+  field author_id : ID?
+  field title : String
+  field score : Int32
+
+  belongs_to author : User?, foreign_key: "author_id"
+end
+
+pub class Profile
+  graphql_type
+  graphql_table "profiles"
+  graphql_row
+
+  field id : ID
+  field user_id : ID
+  field bio : String
+
+  belongs_to user : User, foreign_key: "user_id"
+end
+
+pub class Query
+  graphql_type
+
+  @[Field]
+  def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil, limit : Int32? = nil) : Later(Array(User) | GraphQLError)
+    all(User, info, where, order_by, limit)
+  end
+
+  @[Field]
+  def people(info : Call, page : Page, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Connection(User) | GraphQLError)
+    paginate(User, info, page, where, order_by)
+  end
+
+  # A query of the code's own: grown-ups only, on top of the client's filter.
+  @[Field]
+  def adults(info : Call, where : Filter(User)? = nil) : Later(Array(User) | GraphQLError)
+    query = plan(User, info, where, nil)
+    return refused(query) if query.is_a?(GraphQLError)
+    grown = [18_i64] of Datum
+    # A condition of the code's own names its column itself.
+    only = [Compare.new("age", Op::Gte, grown, "age")] of Where
+    from_plan(User, info, query.restrict(only[0]))
+  end
+
+  @[Field]
+  def user(info : Call, id : ID) : Later(User?)
+    one(User, info, id.value)
+  end
+
+  @[Field]
+  def posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil) : Later(Array(Post) | GraphQLError)
+    all(Post, info, where, order_by)
+  end
+
+  @[Field]
+  def profiles(info : Call) : Later(Array(Profile) | GraphQLError)
+    all(Profile, info)
+  end
+
+  private def refused(error : GraphQLError) : Later(Array(User) | GraphQLError)
+    later = Later(Array(User) | GraphQLError).new
+    later.fill(error)
+    later
+  end
+end
+
+# The answer to *query*, as JSON.
+pub def ask(store : Store, query : String, variables : String = "{}", admin : Bool = true) : String
+  engine = GraphqlIyi::Engine.build(query: Query.new)
+  given = JSON.parse(variables).as_h? || {} of String => Any
+  GraphqlIyi::Testing.run(engine, query, variables: given, context: AppCtx.new(Session.new(store), admin)).json
+end
+
+# Runs one statement of test setup.
+pub def run(store : DbStore, sql : String) : Nil
+  done = store.db.exec(sql)
+  raise sql + ": " + (done.message || "") if done.is_a?(Error)
+  nil
+end
+
+# 100 users. User *n* is aged 10 + n % 50 and wrote n % 4 posts, so every
+# fourth wrote none; every tenth has a profile.
+pub def seed(store : DbStore) : Nil
+  run(store, "drop table if exists profiles")
+  run(store, "drop table if exists posts")
+  run(store, "drop table if exists users")
+  run(store, "create table users (id integer primary key, name varchar(200) not null, age integer not null, email varchar(200))")
+  run(store, "create table posts (id integer primary key, author_id integer, title varchar(200) not null, score integer not null)")
+  run(store, "create table profiles (id integer primary key, user_id integer not null, bio varchar(200) not null)")
+  users = [] of String
+  posts = [] of String
+  profiles = [] of String
+  post = 0
+  n = 1
+  while n <= 100
+    users << "(" + n.to_s + ", 'user" + n.to_s + "', " + (10 + n % 50).to_s + ", 'user" + n.to_s + "@x.test')"
+    i = 0
+    while i < n % 4
+      post += 1
+      posts << "(" + post.to_s + ", " + n.to_s + ", 'post" + post.to_s + "', " + (post % 7).to_s + ")"
+      i += 1
+    end
+    profiles << "(" + (n // 10).to_s + ", " + n.to_s + ", 'bio" + n.to_s + "')" if n % 10 == 0
+    n += 1
+  end
+  # A post nobody wrote.
+  posts << "(" + (post + 1).to_s + ", null, 'orphan', 0)"
+  run(store, "insert into users (id, name, age, email) values " + users.join(", "))
+  run(store, "insert into posts (id, author_id, title, score) values " + posts.join(", "))
+  run(store, "insert into profiles (id, user_id, bio) values " + profiles.join(", "))
+end

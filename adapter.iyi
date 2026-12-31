@@ -1,0 +1,105 @@
+module adapter
+
+pub import graphql/cql
+pub import graphql/wire
+
+import db/db/core::{Database}
+import db/db/errors::{DBError}
+import db/db/value::{DBValue, CustomValue}
+import graphql/cql::{Store}
+import graphql/cql/tree::{Datum}
+import graphql/cql/sql::{Dialect, Statement}
+import graphql/wire::{GraphQLError}
+import std/json::{Any}
+import std/slice::{Slice, Bytes}
+import std/time::{Time}
+import std/unicode::{Unicode}
+
+# The `Store` that runs a statement on an `iyilang/db` pool. Make one per
+# program with `adapter/postgresql`, `adapter/mysql8` or `adapter/sqlite3`, and
+# give each request a `Session` over it.
+#
+# Every value of a statement is bound as an argument. A client's `ID` is bound
+# as text, and the database reads it as the column's type.
+pub class DbStore
+  getter db : Database
+
+  def initialize(@db : Database, @dialect : Dialect, @convert : Proc(DBValue, Datum | GraphQLError), @fault : Proc(DBError, GraphQLError))
+  end
+
+  def close : Nil | DBError
+    @db.close
+  end
+
+  private def read(statement : Statement) : Array(Array(Datum)) | GraphQLError | DBError
+    args = [] of DBValue
+    statement.args.each do |a|
+      args << a
+      nil
+    end
+    @db.query(statement.text, args: args) do |rs|
+      collect(rs)
+    end
+  end
+
+  private def collect(rs : Db::Core::ResultSet) : Array(Array(Datum)) | GraphQLError | DBError
+    found = [] of Array(Datum)
+    width = rs.column_count
+    while rs.move_next!
+      row = [] of Datum
+      i = 0
+      while i < width
+        value = @convert.call(rs.read!)
+        return value if value.is_a?(GraphQLError)
+        row << value
+        i += 1
+      end
+      found << row
+    end
+    found
+  end
+end
+
+impl Store for DbStore
+  def dialect : Dialect
+    @dialect
+  end
+
+  def rows(statement : Statement) : Array(Array(Datum)) | GraphQLError
+    got = read(statement)
+    got.is_a?(DBError) ? @fault.call(got) : got
+  end
+end
+
+# A column value as a `Datum`. A driver's own types (`uuid`, `jsonb`, an enum's
+# label) become their text.
+pub def datum(v : DBValue) : Datum | GraphQLError
+  case v
+  when Nil     then nil
+  when Bool    then v
+  when String  then v
+  when Int64   then v
+  when Int8    then v.to_i64
+  when Int16   then v.to_i64
+  when Int32   then v.to_i64
+  when UInt8   then v.to_i64
+  when UInt16  then v.to_i64
+  when UInt32  then v.to_i64
+  when UInt64  then v > 9223372036854775807_u64 ? v.to_s : v.to_i64
+  when Float32 then v.to_f64
+  when Float64 then v
+  when Time    then v
+  when Char    then v.to_s
+  when Bytes
+    text = String.new(v)
+    Unicode.valid?(text) ? text : unanswered("a binary column is not text")
+  when CustomValue then v.to_s
+  else                  unanswered("a column holds a value CQL cannot read")
+  end
+end
+
+# What a client sees when the database fails. The core takes `panic` out of
+# the extensions before an error is sent, and `Hooks#on_error` sees it.
+pub def unanswered(message : String) : GraphQLError
+  GraphQLError.new("The database could not answer.", "INTERNAL_SERVER_ERROR", extensions: {"panic" => Any.new(message)})
+end

@@ -1,0 +1,193 @@
+module postgres_test
+
+# Needs a Postgres it may drop tables in: `CQL_POSTGRES_URL`.
+
+import std/env::{ENV}
+import std/json::{JSON, Any}
+import std/log::{Log, MemoryBackend, Severity}
+import db/db/core::{LOG}
+import adapter::{DbStore}
+import adapter/postgresql::{open}
+import fixtures/blog::{ask, seed, run}
+
+def database : DbStore
+  url = ENV["CQL_POSTGRES_URL"]? || "postgres://postgres:postgres@localhost:5432/postgres"
+  got = open(url)
+  raise "no Postgres at " + url if got.is_a?(Error)
+  seed(got)
+  got
+end
+
+# The driver's own log of the statements run: their text and arguments.
+def logged : MemoryBackend
+  backend = MemoryBackend.new
+  Log.setup(Severity::Info, backend)
+  LOG.level = Severity::Debug
+  backend
+end
+
+def statements(backend : MemoryBackend) : Array(Hash(String, String))
+  backend.entries.select { |e| e.message == "Executing query" }.map { |e| e.data }
+end
+
+def data(body : String) : Any
+  parsed = JSON.parse(body)
+  raise body unless parsed["errors"]?.nil?
+  parsed["data"]
+end
+
+test "100 users with their posts and authors are exactly 3 statements" do
+  store = database
+  log = logged
+  users = data(ask(store, "{ users { id posts { id author { id name } } } }"))["users"].as_a
+  ran = statements(log)
+  assert_eq ran.size, 3
+  assert_eq users.size, 100
+  total = 0
+  users.each do |u|
+    posts = u["posts"].as_a
+    total += posts.size
+    posts.each do |p|
+      assert_eq p["author"]["id"].as_s, u["id"].as_s
+      assert_eq p["author"]["name"].as_s, "user" + u["id"].as_s
+      nil
+    end
+    assert_eq posts.size.to_i64, (u["id"].as_s.to_i64? || 0_i64) % 4
+    nil
+  end
+  assert_eq total, 150
+  assert ran[1]["query"].includes?("where \"author_id\" in ($1, $2"), ran[1]["query"]
+end
+
+test "every operator binds its value: no statement holds what the client sent" do
+  store = database
+  nasty = "z'); drop table users; --"
+  log = logged
+  ops = ["eq", "neq", "contains", "starts_with", "ends_with"]
+  ops.each do |op|
+    data(ask(store, "query($v: String) { users(where: {name: {" + op + ": $v}}) { id } }", %({"v":) + Any.new(nasty).to_json + "}"))
+    nil
+  end
+  data(ask(store, "query($v: [String!]) { users(where: {name: {in: $v}}) { id } }", %({"v":[) + Any.new(nasty).to_json + "]}"))
+  ["eq", "neq", "gt", "gte", "lt", "lte"].each do |op|
+    data(ask(store, "{ users(where: {age: {" + op + ": 1234567}}) { id } }"))
+    nil
+  end
+  data(ask(store, "{ users(where: {age: {in: [1234567]}}) { id } }"))
+  data(ask(store, "{ users(where: {age: {is_nil: false}}) { id } }"))
+  data(ask(store, "query($v: String) { users(where: {_or: [{name: {eq: $v}}, {_not: {name: {eq: $v}}}]}, orderBy: [{name: ASC}]) { id posts(where: {title: {contains: $v}}) { id } postCount(where: {title: {eq: $v}}) } }", %({"v":) + Any.new(nasty).to_json + "}"))
+  statements(log).each do |s|
+    assert !s["query"].includes?("drop table"), s["query"]
+    assert !s["query"].includes?("1234567"), s["query"]
+    nil
+  end
+  assert_eq data(ask(store, "{ users { id } }"))["users"].as_a.size, 100
+end
+
+test "filters and orders answer what the database holds" do
+  store = database
+  assert_eq ask(store, "{ users(where: {age: {gt: 58}}, orderBy: [{age: DESC}, {id: ASC}], limit: 2) { id age } }"), %({"data":{"users":[{"id":"49","age":59},{"id":"99","age":59}]}})
+  assert_eq ask(store, "{ users(where: {name: {starts_with: \"user1\"}, id: {in: [\"1\", \"10\", \"100\", \"2\"]}}) { id } }"), %({"data":{"users":[{"id":"1"},{"id":"10"},{"id":"100"}]}})
+  assert_eq ask(store, "{ adults(where: {id: {in: [\"7\", \"8\", \"9\", \"10\"]}}) { id } }"), %({"data":{"adults":[{"id":"8"},{"id":"9"},{"id":"10"}]}})
+  assert_eq ask(store, "{ posts(where: {id: {in: [\"1\"]}}) { title author { name } } }"), %({"data":{"posts":[{"title":"post1","author":{"name":"user1"}}]}})
+  assert_eq ask(store, "{ posts(where: {authorId: {is_nil: true}}) { title author { name } } }"), %({"data":{"posts":[{"title":"orphan","author":null}]}})
+end
+
+test "a lookup by key batches, and an ID that is no number is refused" do
+  store = database
+  log = logged
+  assert_eq ask(store, "{ a: user(id: \"1\") { name } b: user(id: \"2\") { name } c: user(id: \"999\") { name } }"), %({"data":{"a":{"name":"user1"},"b":{"name":"user2"},"c":null}})
+  assert_eq statements(log).size, 1
+  bad = ask(store, "{ user(id: \"abc\") { name } }")
+  assert bad.includes?("A value does not fit its column."), bad
+  assert bad.includes?("BAD_USER_INPUT"), bad
+  assert !bad.includes?("integer"), bad
+  listed = ask(store, "{ users(where: {id: {eq: \"1 or 1=1\"}}) { name } }")
+  assert listed.includes?("BAD_USER_INPUT"), listed
+end
+
+test "has_many is limited per parent, by the request and by the relationship" do
+  store = database
+  log = logged
+  got = data(ask(store, "{ users(where: {id: {in: [\"1\", \"2\", \"3\", \"4\"]}}) { id posts(limit: 1, orderBy: [{id: DESC}]) { id } topPosts { id } all: topPosts(limit: 9) { id } none: posts(limit: 0) { id } } }"))
+  # The users, then one statement for each set of arguments.
+  assert_eq statements(log).size, 5
+  assert_eq got.to_json, %({"users":[{"id":"1","posts":[{"id":"1"}],"topPosts":[{"id":"1"}],"all":[{"id":"1"}],"none":[]},{"id":"2","posts":[{"id":"3"}],"topPosts":[{"id":"2"},{"id":"3"}],"all":[{"id":"2"},{"id":"3"}],"none":[]},{"id":"3","posts":[{"id":"6"}],"topPosts":[{"id":"4"},{"id":"5"}],"all":[{"id":"4"},{"id":"5"}],"none":[]},{"id":"4","posts":[],"topPosts":[],"all":[],"none":[]}]})
+  refused = ask(store, "{ users { posts(limit: -1) { id } } }")
+  assert refused.includes?("`limit` must not be negative."), refused
+end
+
+test "aliases with different arguments do not share a batch" do
+  store = database
+  got = ask(store, "query($a: String, $b: String) { user(id: \"3\") { x: posts(where: {title: {eq: $a}}) { id } y: posts(where: {title: {eq: $b}}) { id } } }", %({"a":"post4","b":"post5"}))
+  assert_eq got, %({"data":{"user":{"x":[{"id":"4"}],"y":[{"id":"5"}]}}})
+end
+
+test "has_one and belongs_to" do
+  store = database
+  log = logged
+  assert_eq ask(store, "{ users(where: {id: {in: [\"9\", \"10\", \"20\"]}}) { firstPost { id } profile { bio user { name } } } }"), %({"data":{"users":[{"firstPost":{"id":"13"},"profile":null},{"firstPost":{"id":"14"},"profile":{"bio":"bio10","user":{"name":"user10"}}},{"firstPost":null,"profile":{"bio":"bio20","user":{"name":"user20"}}}]}})
+  assert_eq statements(log).size, 4
+  run(store, "insert into profiles (id, user_id, bio) values (99, 5000, 'lost')")
+  lost = ask(store, "{ profiles { user { name } } }")
+  assert lost.includes?("The related row does not exist."), lost
+end
+
+test "aggregates are asked once for every parent, and only when selected" do
+  store = database
+  log = logged
+  got = ask(store, "{ users(where: {id: {in: [\"3\", \"4\"]}}) { postCount scoreSum scoreAvg firstTitle topScore } }")
+  assert_eq got, %({"data":{"users":[{"postCount":3,"scoreSum":15,"scoreAvg":5.0,"firstTitle":"post4","topScore":6},{"postCount":0,"scoreSum":null,"scoreAvg":null,"firstTitle":null,"topScore":null}]}})
+  assert_eq statements(log).size, 6
+  log.clear
+  data(ask(store, "{ users { id } }"))
+  assert_eq statements(log).size, 1
+  filtered = ask(store, "{ user(id: \"3\") { postCount(where: {score: {gt: 4}}) } }")
+  assert_eq filtered, %({"data":{"user":{"postCount":2}}})
+end
+
+test "authorization holds on nested filters and aggregates" do
+  store = database
+  no = ask(store, "{ users(where: {email: {eq: \"user1@x.test\"}}) { id } }", admin: false)
+  assert no.includes?("Not allowed to filter by email."), no
+  assert no.includes?("FORBIDDEN"), no
+  hidden = ask(store, "{ user(id: \"1\") { email } }", admin: false)
+  assert !hidden.includes?("user1@x.test"), hidden
+end
+
+test "a connection pages by keyset, and counts only when asked" do
+  store = database
+  log = logged
+  seen = [] of String
+  cursor = ""
+  turns = 0
+  more = true
+  while more && turns < 10
+    turns += 1
+    after = cursor.empty? ? "" : ", after: \"" + cursor + "\""
+    page = data(ask(store, "{ people(first: 30, orderBy: [{age: DESC}]" + after + ") { nodes { id } pageInfo { hasNextPage endCursor } } }"))["people"]
+    page["nodes"].as_a.each do |n|
+      seen << n["id"].as_s
+      nil
+    end
+    more = page["pageInfo"]["hasNextPage"].as_bool
+    cursor = page["pageInfo"]["endCursor"].as_s
+  end
+  assert_eq turns, 4
+  assert_eq statements(log).size, 4
+  all = data(ask(store, "{ users(orderBy: [{age: DESC}]) { id } }"))["users"].as_a.map { |u| u["id"].as_s }
+  assert_eq seen.join(","), all.join(",")
+  log.clear
+  last = ask(store, "{ people(last: 2) { nodes { id posts { id } } totalCount } }")
+  assert_eq last, %({"data":{"people":{"nodes":[{"id":"99","posts":[{"id":"148"},{"id":"149"},{"id":"150"}]},{"id":"100","posts":[]}],"totalCount":100}}})
+  assert_eq statements(log).size, 3
+end
+
+test "a failing database says nothing of itself to the client" do
+  store = database
+  run(store, "drop table profiles")
+  got = ask(store, "{ profiles { bio } }")
+  assert got.includes?("The database could not answer."), got
+  assert !got.includes?("relation"), got
+  assert !got.includes?("panic"), got
+end

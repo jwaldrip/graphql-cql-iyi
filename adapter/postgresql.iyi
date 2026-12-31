@@ -1,0 +1,47 @@
+module adapter/postgresql
+
+pub import adapter
+
+import db
+import db/db/core::{Database}
+import db/db/errors::{DBError}
+import db/db/value::{DBValue}
+import pg
+import pg/pg/pq/errors::{PQError}
+import pg/pg/numeric::{Numeric}
+import graphql/cql/tree::{Datum}
+import graphql/cql/sql::{Postgres}
+import graphql/wire::{GraphQLError}
+import adapter::{DbStore, datum, unanswered}
+import std/text
+
+# The store over a Postgres pool you opened.
+pub def on(db : Database) : DbStore
+  DbStore.new(db, Postgres.new, ->(v : DBValue) { value(v) }, ->(e : DBError) { fault(e) })
+end
+
+# Opens a pool for a `postgres://` URL. Pool sizes are URL parameters, such as
+# `?max_pool_size=10&max_idle_pool_size=10`.
+pub def open(url : String) : DbStore | DBError
+  got = ::Db.open(url)
+  got.is_a?(DBError) ? got : on(got)
+end
+
+# `numeric` is how Postgres answers `avg` and the `sum` of a `bigint`.
+private def value(v : DBValue) : Datum | GraphQLError
+  if v.is_a?(Numeric)
+    whole = v.to_s.to_i64?
+    return whole.nil? ? v.to_f : whole
+  end
+  datum(v)
+end
+
+# Class 22 is a value the column's type cannot take, such as an `ID` of "abc"
+# against an integer key.
+private def fault(e : DBError) : GraphQLError
+  if e.is_a?(PQError)
+    code = e.field_message(:code)
+    return GraphQLError.new("A value does not fit its column.", "BAD_USER_INPUT") if code && code.starts_with?("22")
+  end
+  unanswered(e.message || "")
+end

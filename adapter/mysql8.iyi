@@ -1,0 +1,25 @@
+module adapter/mysql8
+
+pub import adapter
+
+import db
+import db/db/core::{Database}
+import db/db/errors::{DBError}
+import db/db/value::{DBValue}
+import mysql
+import graphql/cql/sql::{MySQL}
+import adapter::{DbStore, datum, unanswered}
+
+# The store over a MySQL 8 or MariaDB pool you opened.
+#
+# MySQL compares a string with a number as numbers, so `"1abc"` equals 1. Give
+# a client's `ID` to a numeric column only where that is safe.
+pub def on(db : Database) : DbStore
+  DbStore.new(db, MySQL.new, ->(v : DBValue) { datum(v) }, ->(e : DBError) { unanswered(e.message || "") })
+end
+
+# Opens a pool for a `mysql://` URL.
+pub def open(url : String) : DbStore | DBError
+  got = ::Db.open(url)
+  got.is_a?(DBError) ? got : on(got)
+end
