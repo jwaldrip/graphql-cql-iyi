@@ -1,0 +1,17 @@
+module fixtures/driver_log
+
+# The driver's own log of the statements run: their text and arguments.
+
+import std/log::{Log, MemoryBackend, Severity}
+import db/db/core::{LOG}
+
+pub def logged : MemoryBackend
+  backend = MemoryBackend.new
+  Log.setup(Severity::Info, backend)
+  LOG.level = Severity::Debug
+  backend
+end
+
+pub def statements(backend : MemoryBackend) : Array(Hash(String, String))
+  backend.entries.select { |e| e.message == "Executing query" }.map { |e| e.data }
+end

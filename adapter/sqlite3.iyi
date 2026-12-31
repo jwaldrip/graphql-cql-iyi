@@ -1,0 +1,26 @@
+module adapter/sqlite3
+
+pub import adapter
+
+import db
+import db/db/core::{Database}
+import db/db/errors::{DBError}
+import db/db/value::{DBValue}
+import sqlite
+import graphql/cql/sql::{SQLite}
+import adapter::{DbStore, datum, unanswered}
+
+# The store over a SQLite pool you opened. A program that imports this links
+# `libsqlite3`.
+#
+# SQLite keeps a time as text. Store it as RFC 3339 in UTC
+# (`2026-01-01T09:00:00Z`): filters and cursors compare that text.
+pub def on(db : Database) : DbStore
+  DbStore.new(db, SQLite.new, ->(v : DBValue) { datum(v) }, ->(e : DBError) { unanswered(e.message || "") }, times_as_text: true)
+end
+
+# Opens a pool for a `sqlite3:` URL.
+pub def open(url : String) : DbStore | DBError
+  got = ::Db.open(url)
+  got.is_a?(DBError) ? got : on(got)
+end

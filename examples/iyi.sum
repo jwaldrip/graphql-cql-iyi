@@ -1,0 +1,10 @@
+github.com/iyilang/db v0.6.0 h2:2817a3de214f17c7feb3d07aa4c7d3c0cf3cbb5756815b061f9e308d48f90f8e
+github.com/iyilang/db v0.6.0/iyi.mod h2:4555661a27c2eb02cdddc2e98b1a348db77365d74beb83e0a13ba6f403c84adc
+github.com/iyilang/mysql v0.3.0 h2:b0fb5701cc44b1ef790a1885a2e9f2b051a40260ca5289ed9244b4004dbc4637
+github.com/iyilang/mysql v0.3.0/iyi.mod h2:74a7545cdab7d774db0e794221647024bcd3d72a5341763d50ae880c02b9b3c4
+github.com/iyilang/pg v0.6.0 h2:da217d268943f2ec4823fc7a80bc181ffa945e9ebbbe5e7b5693baa1678f42cf
+github.com/iyilang/pg v0.6.0/iyi.mod h2:f16791de6d734a38a78a4b4e84631c758a56ee73e258d8b00ebff575dc39c074
+github.com/iyilang/sqlite v0.6.0 h2:649136b19987f07bd4fce3c1a31c0dda021208fc7c37ab27753185838212d4bd
+github.com/iyilang/sqlite v0.6.0/iyi.mod h2:fd2a400b6660ba851213744cc3673de06e187fed7aa43b7a9f8e79eec7a618ff
+github.com/jwaldrip/graphql-iyi v0.1.0 h2:dd042e04c7e671ff7c6ebb6e523927c6e9ebefd150062b9a52951210b1fae1ca
+github.com/jwaldrip/graphql-iyi v0.1.0/iyi.mod h2:1547185025e70271bdc3c3f3b36e640080a73a201bc29ff986a0283d3c3dde28

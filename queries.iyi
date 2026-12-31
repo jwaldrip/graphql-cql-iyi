@@ -1,0 +1,281 @@
+module queries
+
+pub import graphql/cql
+pub import graphql/execution
+pub import graphql/wire
+pub import graphql/relay
+pub import graphql/dsl
+
+import graphql/cql::{Store, Filter, Order, plan, unchecked, fetch}
+import graphql/cql/query::{Plan, Paged}
+import graphql/cql/tree::{Datum}
+import graphql/cql/sql::{Dialect}
+import graphql/execution::{Call, Exec, Loader, Later}
+import graphql/wire::{GraphQLError}
+import graphql/dsl::{Page}
+import graphql/relay::{Connection}
+import std/time::{Time}
+
+# One request's loaders over a `Store`. Make one per context:
+#
+#     class AppCtx
+#       getter cql : Session
+#       def initialize(store : Store)
+#         @cql = Session.new(store)
+#       end
+#     end
+#     impl Context for AppCtx
+#     end
+#     impl CqlContext for AppCtx
+#     end
+pub class Session
+  getter store : Store
+
+  def initialize(@store : Store)
+    @held = {} of String => Held
+    @exec = nil.as(Exec?)
+  end
+
+  # The loader *name*, made by the block the first time. It lasts one
+  # execution: each event of a subscription starts again, so it never answers
+  # from an earlier event's rows.
+  def loader(info : Call, name : String, &block : -> Loader(String, V)) : Loader(String, V) forall V
+    now = info.exec
+    last = @exec
+    if last.nil? || last.object_id != now.object_id
+      @held = {} of String => Held
+      @exec = now
+    end
+    got = @held[name]?
+    return got.loader if got.is_a?(Batch(V))
+    made = block.call
+    @held[name] = Batch(V).new(made)
+    made
+  end
+
+  # Forgets every loaded row: call it in a mutation, after a write.
+  def clear : Nil
+    @held = {} of String => Held
+    nil
+  end
+end
+
+# :nodoc: loaders of different row types in one table.
+pub abstract class Held
+end
+
+# :nodoc:
+pub class Batch(V) < Held
+  getter loader : Loader(String, V)
+
+  def initialize(@loader : Loader(String, V))
+  end
+end
+
+# What a context implements so relationships and queries find its `Session`.
+pub trait CqlContext
+  abstract def cql : Session
+end
+
+# The request's `Session`.
+pub def session(info : Call) : Session | GraphQLError
+  c = info.context(CqlContext)
+  return c if c.is_a?(GraphQLError)
+  c.cql
+end
+
+# Every row of *t* that *where* keeps, in *order_by*'s order, as one statement.
+# A filter or an order on a field the viewer may not read is `FORBIDDEN`.
+#
+#     @[Field]
+#     def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Array(User) | GraphQLError)
+#       all(User, info, where, order_by)
+#     end
+pub def all(t : T.class, info : Call, where : Filter(T)? = nil, order_by : Array(Order(T))? = nil, limit : Int32? = nil) : Later(Array(T) | GraphQLError) forall T
+  run(info, session(info), plan(T, info, where, order_by), limit, t)
+end
+
+# The same for a query of your own, such as one that adds a tenant's condition:
+# take `plan(User, info, where, order_by)`, `restrict` it, and pass it here.
+#
+#     query = plan(User, info, where, nil)
+#     query = query.restrict("tenantId", tenants) unless query.is_a?(GraphQLError)
+#     from_plan(User, info, query)
+pub def from_plan(t : T.class, info : Call, query : Plan | GraphQLError, limit : Int32? = nil) : Later(Array(T) | GraphQLError) forall T
+  run(info, session(info), query, limit, t)
+end
+
+private def run(info : Call, s : Session | GraphQLError, query : Plan | GraphQLError, limit : Int32?, t : T.class) : Later(Array(T) | GraphQLError) forall T
+  info.async { rows_of(s, query, limit, t) }
+end
+
+private def rows_of(s : Session | GraphQLError, query : Plan | GraphQLError, limit : Int32?, t : T.class) : Array(T) | GraphQLError forall T
+  return s if s.is_a?(GraphQLError)
+  return query if query.is_a?(GraphQLError)
+  if limit && limit < 0
+    return GraphQLError.new("`limit` must not be negative.", "BAD_USER_INPUT")
+  end
+  cut = limit ? query.take(limit) : query
+  statement = cut.statement(s.store.dialect)
+  return statement if statement.is_a?(GraphQLError)
+  fetch(s.store, statement, T)
+end
+
+# A Relay connection over *t*, paged by keyset. `totalCount` runs one more
+# statement, only when it is selected.
+#
+#     @[Field]
+#     def people(info : Call, page : Page, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Connection(User) | GraphQLError)
+#       paginate(User, info, page, where, order_by)
+#     end
+pub def paginate(t : T.class, info : Call, page : Page, where : Filter(T)? = nil, order_by : Array(Order(T))? = nil) : Later(Connection(T) | GraphQLError) forall T
+  run_page(info, session(info), plan(T, info, where, order_by), page, t)
+end
+
+private def run_page(info : Call, s : Session | GraphQLError, query : Plan | GraphQLError, page : Page, t : T.class) forall T
+  info.async { page_of(s, query, page, t) }
+end
+
+private def page_of(s : Session | GraphQLError, query : Plan | GraphQLError, page : Page, t : T.class) forall T
+  return s if s.is_a?(GraphQLError)
+  return query if query.is_a?(GraphQLError)
+  paged = query.page(page)
+  return paged if paged.is_a?(GraphQLError)
+  statement = paged.statement(s.store.dialect)
+  return statement if statement.is_a?(GraphQLError)
+  rows = fetch(s.store, statement, T)
+  return rows if rows.is_a?(GraphQLError)
+  counted(s.store, paged, rows)
+end
+
+# The connection, or the error of a row whose ordered values are too long for a
+# cursor.
+private def counted(store : Store, paged : Paged, rows : Array(T)) forall T
+  paged.connection(rows) { total(store, paged) }
+end
+
+# `totalCount` answers an `Int32` or nothing, so a database that fails here
+# fails the operation; its message stays out of the response.
+private def total(store : Store, paged : Paged) : Int32
+  statement = paged.count(store.dialect)
+  raise statement.text if statement.is_a?(GraphQLError)
+  got = store.rows(statement)
+  raise got.text if got.is_a?(GraphQLError)
+  n = got[0][0]
+  raise "cql: `count(*)` answered no number" unless n.is_a?(Int64)
+  n.to_i32
+end
+
+# The row of *t* whose key is *key*, batched with every other lookup of *t* in
+# the operation: `user(id:)`. A viewer who may not read the key is `FORBIDDEN`,
+# as a filter on it would be. A key the column cannot hold is a key no row has.
+pub def one(t : T.class, info : Call, key : String) : Later(T?) forall T
+  orders : Array(Order(T))? = nil
+  query = plan(T, info, nil, orders)
+  return refused_one(t, query) if query.is_a?(GraphQLError)
+  name = T.gql_table.key
+  return refused_one(t, GraphQLError.new("Not allowed to read " + name + ".", "FORBIDDEN")) unless query.access.allows?(name)
+  linked(t, info, key)
+end
+
+# :nodoc: the same for a foreign key a row holds itself, as `belongs_to` has:
+# the client named nothing, so no key is checked.
+pub def linked(t : T.class, info : Call, key : String) : Later(T?) forall T
+  s = session(info)
+  return refused_one(t, s) if s.is_a?(GraphQLError)
+  batched(s, info, key, t)
+end
+
+private def refused_one(t : T.class, error : GraphQLError) : Later(T?) forall T
+  failed = Later(T?).new
+  failed.fail(error)
+  failed
+end
+
+private def batched(s : Session, info : Call, key : String, t : T.class) : Later(T?) forall T
+  store = s.store
+  s.loader(info, "one " + T.gql_name) { key_loader(store, t) }.load(key)
+end
+
+private def key_loader(store : Store, t : T.class) : Loader(String, T) forall T
+  Loader(String, T).new { |keys| by_keys(store, keys, t) }
+end
+
+# The rows of *t* for *keys*, by key: what `one` loads, and what a Relay
+# `def self.find(key, ctx)` asks without an operation to batch in.
+pub def by_keys(store : Store, keys : Array(String), t : T.class) : Hash(String, T) | GraphQLError forall T
+  table = T.gql_table
+  found = {} of String => T
+  most = room(store.dialect, unchecked(T), 0)
+  return most if most.is_a?(GraphQLError)
+  at = 0
+  while at < keys.size
+    values = [] of Datum
+    while at < keys.size && values.size < most
+      values << keys[at]
+      at += 1
+    end
+    rows = keyed_rows(store, values, t)
+    return rows if rows.is_a?(GraphQLError)
+    rows.each do |row|
+      found[key_of(row.gql_datum(table.key))] = row
+      nil
+    end
+  end
+  found
+end
+
+# One key the column cannot hold, such as "abc" against an integer, fails a
+# whole statement: the keys are then asked one at a time, and that one is absent.
+private def keyed_rows(store : Store, values : Array(Datum), t : T.class) : Array(T) | GraphQLError forall T
+  statement = unchecked(T).restrict(T.gql_table.key, values).statement(store.dialect)
+  return statement if statement.is_a?(GraphQLError)
+  rows = fetch(store, statement, T)
+  return rows unless rows.is_a?(GraphQLError) && rows.code == "BAD_USER_INPUT"
+  found = [] of T
+  return found if values.size == 1
+  values.each do |value|
+    got = keyed_rows(store, [value] of Datum, t)
+    return got if got.is_a?(GraphQLError)
+    got.each do |row|
+      found << row
+      nil
+    end
+    nil
+  end
+  found
+end
+
+# One row by key with no operation around it, for Relay's `node` field:
+#
+#     def self.find(key : String, ctx : AppCtx) : User | GraphQLError | Nil
+#       find_by_key(User, ctx.cql, key)
+#     end
+pub def find_by_key(t : T.class, cql : Session, key : String) : T | GraphQLError | Nil forall T
+  got = by_keys(cql.store, [key], t)
+  return got if got.is_a?(GraphQLError)
+  got[key]?
+end
+
+# :nodoc: the most keys one statement of *query* can hold beside what it already
+# binds and *extra* more.
+pub def room(dialect : Dialect, query : Plan, extra : Int32) : Int32 | GraphQLError
+  own = query.statement(dialect)
+  return own if own.is_a?(GraphQLError)
+  free = dialect.max_params - own.args.size - extra
+  most = dialect.max_in < free ? dialect.max_in : free
+  return GraphQLError.new("The filter binds more values than the database takes.", "BAD_USER_INPUT") if most < 1
+  most
+end
+
+# :nodoc: a key as text, so a parent's `ID` of "1" meets a column's 1.
+pub def key_of(d : Datum) : String
+  case d
+  when String  then d
+  when Int64   then d.to_s
+  when Float64 then d.to_s
+  when Bool    then d.to_s
+  when Time    then d.to_s
+  else              ""
+  end
+end

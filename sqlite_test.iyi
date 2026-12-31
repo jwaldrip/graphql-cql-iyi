@@ -1,0 +1,57 @@
+module sqlite_test
+
+# The same answers as `postgres_test.iyi`, from SQLite. Needs `libsqlite3`.
+
+import std/env::{ENV}
+import adapter::{DbStore}
+import adapter/sqlite3::{open}
+import fixtures/blog::{ask, seed, answers, run}
+import graphql/cql::{Store}
+import graphql/cql/sql::{Statement}
+import graphql/cql/tree::{Datum}
+import std/time::{Time}
+import fixtures/driver_log::{logged, statements}
+
+def database : DbStore
+  url = ENV["CQL_SQLITE_URL"]? || "sqlite3:/tmp/graphql-cql-iyi-test.db"
+  got = open(url)
+  raise "no SQLite at " + url if got.is_a?(Error)
+  seed(got)
+  got
+end
+
+test "SQLite answers as Postgres does, in as many statements" do
+  store = database
+  log = logged
+  answers.each do |case_|
+    log.clear
+    assert_eq ask(store, case_[0]), case_[1]
+    assert_eq statements(log).size, case_[2]
+    nil
+  end
+end
+
+test "text that is no number matches no numeric key" do
+  store = database
+  assert_eq ask(store, "{ user(id: \"1abc\") { name } }"), %({"data":{"user":null}})
+end
+
+test "a time is bound as the RFC 3339 text the column holds" do
+  store = database
+  run(store, "drop table if exists events")
+  run(store, "create table events (at text not null)")
+  run(store, "insert into events values ('2026-01-01T09:00:00Z'), ('2026-01-01T10:00:00.500Z')")
+  nine = Time.utc(2026, 1, 1, 9, 0, 0)
+  half = Time.utc(2026, 1, 1, 10, 0, 0, nanosecond: 500_000_000)
+  [{nine, 1_i64}, {half, 0_i64}].each do |at|
+    args = [] of Datum
+    args << at[0]
+    got = store.rows(Statement.new("select count(*) from events where at > ?", args))
+    assert got.is_a?(Array(Array(Datum)))
+    case got
+    when Array
+      assert_eq got[0][0], at[1].as(Datum)
+    end
+    nil
+  end
+end
