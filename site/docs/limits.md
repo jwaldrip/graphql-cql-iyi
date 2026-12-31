@@ -14,6 +14,5 @@
 - MySQL compares a text `ID` with a numeric column as numbers. [More on that](databases.md#ids-a-column-cannot-hold).
 - A filter that binds more values than the database takes in one statement is refused with `BAD_USER_INPUT`.
 - When there are more parents than one statement can name, the relationship is loaded in several.
-- graphql-iyi is not tagged yet, so it is taken from its `graphql` branch.
 
 graphql-iyi has [limits of its own](https://jwaldrip.github.io/graphql-iyi/docs/limits.html).

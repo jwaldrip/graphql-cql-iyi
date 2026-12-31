@@ -5,12 +5,12 @@
 In a project with an `iyi.mod`, on iyi 0.22.0:
 
 ```sh README.md
-iyi get github.com/jwaldrip/graphql-iyi@graphql --as graphql
+iyi get github.com/jwaldrip/graphql-iyi@v0.1.0 --as graphql
 iyi get github.com/jwaldrip/graphql-cql-iyi --as graphql_cql
 iyi get github.com/iyilang/db@v0.6.0 --as db
 ```
 
-graphql-iyi is not tagged yet, so it is taken from its `graphql` branch. If you have not used it, [start there](https://jwaldrip.github.io/graphql-iyi/docs/getting-started.html): this package only adds the database.
+If you have not used graphql-iyi, [start there](https://jwaldrip.github.io/graphql-iyi/docs/getting-started.html): this package only adds the database.
 
 ## Say where the rows are
 

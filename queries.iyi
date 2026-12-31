@@ -148,6 +148,8 @@ private def page_of(s : Session | GraphQLError, query : Plan | GraphQLError, pag
   counted(s.store, paged, rows)
 end
 
+# The connection, or the error of a row whose ordered values are too long for a
+# cursor.
 private def counted(store : Store, paged : Paged, rows : Array(T)) forall T
   paged.connection(rows) { total(store, paged) }
 end

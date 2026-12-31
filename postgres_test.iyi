@@ -233,6 +233,15 @@ test "a connection pages by keyset, and counts only when asked" do
   assert_eq statements(log).size, 3
 end
 
+test "a row whose ordered value is too long for a cursor is an error, not a page" do
+  store = database
+  run(store, "alter table users alter column name type text")
+  run(store, "update users set name = repeat('a', 9000) where id = 1")
+  got = ask(store, "{ people(first: 1, orderBy: [{name: ASC}]) { nodes { id } } }")
+  assert got.includes?("Cannot page this list"), got
+  assert got.includes?("BAD_USER_INPUT"), got
+end
+
 test "a failing database says nothing of itself to the client" do
   store = database
   run(store, "drop table profiles")

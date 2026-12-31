@@ -329,9 +329,9 @@ private def summed(store : Store, query : Plan, foreign_key : String, function :
     end
     cut = keyed(query, foreign_key, values)
     statement = if function && field
-                  cut.aggregate(store.dialect, function, field, by: foreign_key)
+                  cut.aggregate(store.dialect, function, field, by_column: foreign_key)
                 else
-                  cut.count(store.dialect, by: foreign_key)
+                  cut.count(store.dialect, by_column: foreign_key)
                 end
     return statement if statement.is_a?(GraphQLError)
     rows = store.rows(statement)

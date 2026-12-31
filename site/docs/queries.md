@@ -53,9 +53,7 @@ Take the plan, narrow it, and run it. The client's filter still applies, and it 
   def adults(info : Call, where : Filter(User)? = nil) : Later(Array(User) | GraphQLError)
     query = plan(User, info, where, nil)
     grown = [18_i64] of Datum
-    # A condition of the code's own names its column itself.
-    only = [Compare.new("age", Op::Gte, grown, "age")] of Where
-    query = query.restrict(only[0]) unless query.is_a?(GraphQLError)
+    query = query.restrict(compare("age", Op::Gte, grown)) unless query.is_a?(GraphQLError)
     from_plan(User, info, query)
   end
 ```
