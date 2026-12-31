@@ -8,6 +8,28 @@ import adapter::{DbStore}
 import adapter/postgresql::{open}
 import fixtures/blog::{ask, seed, run, answers}
 import fixtures/driver_log::{logged, statements}
+import adapter::{datum, unanswered}
+import db/db/value::{DBValue}
+import db/db/errors::{DBError}
+import graphql/cql/sql::{Dialect}
+
+# Postgres with room for only 30 values in an `in`.
+struct FewAtOnce
+end
+
+impl Dialect for FewAtOnce
+  def param(n : Int32) : String
+    "$" + n.to_s
+  end
+
+  def quote(name : String) : String
+    "\"" + name + "\""
+  end
+
+  def max_in : Int32
+    30
+  end
+end
 
 def database : DbStore
   url = ENV["CQL_POSTGRES_URL"]? || "postgres://postgres:postgres@localhost:5432/postgres"
@@ -142,6 +164,35 @@ test "authorization holds on nested filters and aggregates" do
   assert no.includes?("FORBIDDEN"), no
   hidden = ask(store, "{ user(id: \"1\") { email } }", admin: false)
   assert !hidden.includes?("user1@x.test"), hidden
+  log = logged
+  nested = ask(store, "{ user(id: \"3\") { posts(where: {score: {gt: 4}}) { id } } }", admin: false)
+  assert nested.includes?("Not allowed to filter by score."), nested
+  ordered = ask(store, "{ user(id: \"3\") { posts(orderBy: [{score: ASC}]) { id } } }", admin: false)
+  assert ordered.includes?("Not allowed to order by score."), ordered
+  counted = ask(store, "{ user(id: \"3\") { postCount(where: {score: {gt: 4}}) } }", admin: false)
+  assert counted.includes?("Not allowed to filter by score."), counted
+  summed = ask(store, "{ user(id: \"3\") { scoreSum } }", admin: false)
+  assert summed.includes?("Not allowed to read score."), summed
+  # Only the user lookups ran: no refused query reached the database.
+  statements(log).each do |s|
+    assert s["query"].includes?("from \"users\""), s["query"]
+    nil
+  end
+end
+
+test "more parents than one statement may bind are split" do
+  store = database
+  small = DbStore.new(store.db, FewAtOnce.new, ->(v : DBValue) { datum(v) }, ->(e : DBError) { unanswered(e.message || "") })
+  log = logged
+  got = data(ask(small, "{ users { posts { id } postCount } }"))["users"].as_a
+  total = 0
+  got.each do |u|
+    total += u["posts"].as_a.size
+    nil
+  end
+  assert_eq total, 150
+  # 100 parents, 30 to a statement: the users, four of posts, four of counts.
+  assert_eq statements(log).size, 9
 end
 
 test "a connection pages by keyset, and counts only when asked" do

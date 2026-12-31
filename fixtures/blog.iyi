@@ -61,6 +61,11 @@ pub class Post
   graphql_table "posts"
   graphql_row
 
+  # `score` is for admins only.
+  authorize AppCtx do |ctx|
+    ctx.admin ? Access.all : Access.only("id", "authorId", "title", "author")
+  end
+
   field id : ID
   field author_id : ID?
   field title : String
@@ -98,11 +103,11 @@ pub class Query
   @[Field]
   def adults(info : Call, where : Filter(User)? = nil) : Later(Array(User) | GraphQLError)
     query = plan(User, info, where, nil)
-    return refused(query) if query.is_a?(GraphQLError)
     grown = [18_i64] of Datum
     # A condition of the code's own names its column itself.
     only = [Compare.new("age", Op::Gte, grown, "age")] of Where
-    from_plan(User, info, query.restrict(only[0]))
+    query = query.restrict(only[0]) unless query.is_a?(GraphQLError)
+    from_plan(User, info, query)
   end
 
   @[Field]
@@ -118,12 +123,6 @@ pub class Query
   @[Field]
   def profiles(info : Call) : Later(Array(Profile) | GraphQLError)
     all(Profile, info)
-  end
-
-  private def refused(error : GraphQLError) : Later(Array(User) | GraphQLError)
-    later = Later(Array(User) | GraphQLError).new
-    later.fill(error)
-    later
   end
 end
 

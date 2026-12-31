@@ -63,7 +63,7 @@ end
 pub macro has_many(field, foreign_key, limit = nil)
   @[::GraphqlIyi::Dsl::Field]
   def {{ field.var }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ field.type }})? = nil, order_by : ::Array(::GraphqlIyi::Cql::Order({{ field.type }}))? = nil, limit : ::Int32? = nil) : ::GraphqlIyi::Execution::Later(::Array({{ field.type }}))
-    ::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where, order_by, ::GraphqlCqlIyi::Relations.capped(limit, {{ limit }}))
+    ::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.stringify + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where, order_by, ::GraphqlCqlIyi::Relations.capped(limit, {{ limit }}))
   end
 end
 
@@ -74,12 +74,12 @@ pub macro has_one(field, foreign_key)
   {% if field.type.is_a?(Union) %}
     @[::GraphqlIyi::Dsl::Field]
     def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type.types[0] }}?)
-      ::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type.types[0] }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1))
+      ::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type.types[0] }}, info, {{ @type.name.stringify + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1))
     end
   {% else %}
     @[::GraphqlIyi::Dsl::Field]
     def {{ field.var }}(info : ::GraphqlIyi::Execution::Call) : ::GraphqlIyi::Execution::Later({{ field.type }} | ::GraphqlIyi::Wire::GraphQLError)
-      ::GraphqlCqlIyi::Relations.required(::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.split("::").last + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1)))
+      ::GraphqlCqlIyi::Relations.required(::GraphqlCqlIyi::Relations.first_of(::GraphqlCqlIyi::Relations.many({{ field.type }}, info, {{ @type.name.stringify + "." + field.var.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, nil, nil, 1)))
     end
   {% end %}
 end
@@ -90,7 +90,7 @@ end
 pub macro has_count(name, of, foreign_key)
   @[::GraphqlIyi::Dsl::Field]
   def {{ name.id }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ of }})? = nil) : ::GraphqlIyi::Execution::Later(::Int32 | ::GraphqlIyi::Wire::GraphQLError)
-    ::GraphqlCqlIyi::Relations.count({{ of }}, info, {{ @type.name.split("::").last + "." + name.id.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where)
+    ::GraphqlCqlIyi::Relations.count({{ of }}, info, {{ @type.name.stringify + "." + name.id.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ @type.name.split("::").last.id }}.gql_table), {{ foreign_key }}, where)
   end
 end
 
@@ -98,26 +98,26 @@ end
 # The field is the GraphQL name, and a viewer who may not read it gets
 # `FORBIDDEN`. Declare it nilable: no rows sum to null.
 pub macro has_sum(decl, of, field, foreign_key)
-  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Sum)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ @type.name.stringify }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Sum)
 end
 
 pub macro has_avg(decl, of, field, foreign_key)
-  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Avg)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ @type.name.stringify }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Avg)
 end
 
 pub macro has_min(decl, of, field, foreign_key)
-  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Min)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ @type.name.stringify }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Min)
 end
 
 pub macro has_max(decl, of, field, foreign_key)
-  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Max)
+  ::GraphqlCqlIyi::Relations.aggregate_field({{ @type.name.split("::").last.id }}, {{ @type.name.stringify }}, {{ decl.var }}, {{ decl.type }}, {{ of }}, {{ field }}, {{ foreign_key }}, ::GraphqlIyi::Cql::Query::Aggregate::Max)
 end
 
 # :nodoc:
-pub macro aggregate_field(owner, name, type, of, field, foreign_key, function)
+pub macro aggregate_field(owner, owner_name, name, type, of, field, foreign_key, function)
   @[::GraphqlIyi::Dsl::Field]
   def {{ name }}(info : ::GraphqlIyi::Execution::Call, where : ::GraphqlIyi::Cql::Filter({{ of }})? = nil) : ::GraphqlIyi::Execution::Later({{ type }} | ::GraphqlIyi::Wire::GraphQLError)
-    got = ::GraphqlCqlIyi::Relations.aggregate({{ of }}, info, {{ owner.stringify + "." + name.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ owner }}.gql_table), {{ foreign_key }}, where, {{ function }}, {{ field }})
+    got = ::GraphqlCqlIyi::Relations.aggregate({{ of }}, info, {{ owner_name + "." + name.stringify }}, ::GraphqlCqlIyi::Relations.value_of_key(self, {{ owner }}.gql_table), {{ foreign_key }}, where, {{ function }}, {{ field }})
     got.map { |d| ::GraphqlIyi::Cql::Model.read({{ type }}, ::GraphqlCqlIyi::Relations.whole(d)) }
   end
 end

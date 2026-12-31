@@ -95,10 +95,13 @@ pub def all(t : T.class, info : Call, where : Filter(T)? = nil, order_by : Array
 end
 
 # The same for a query of your own, such as one that adds a tenant's condition:
-# `plan(User, info, where, order_by)`, then `restrict`.
-pub def from_plan(t : T.class, info : Call, query : Plan, limit : Int32? = nil) : Later(Array(T) | GraphQLError) forall T
-  none : GraphQLError? = nil
-  run(info, session(info), none || query, limit, t)
+# take `plan(User, info, where, order_by)`, `restrict` it, and pass it here.
+#
+#     query = plan(User, info, where, nil)
+#     query = query.restrict("tenantId", tenants) unless query.is_a?(GraphQLError)
+#     from_plan(User, info, query)
+pub def from_plan(t : T.class, info : Call, query : Plan | GraphQLError, limit : Int32? = nil) : Later(Array(T) | GraphQLError) forall T
+  run(info, session(info), query, limit, t)
 end
 
 private def run(info : Call, s : Session | GraphQLError, query : Plan | GraphQLError, limit : Int32?, t : T.class) : Later(Array(T) | GraphQLError) forall T
