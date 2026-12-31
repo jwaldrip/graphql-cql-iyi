@@ -4,11 +4,10 @@ module postgres_test
 
 import std/env::{ENV}
 import std/json::{JSON, Any}
-import std/log::{Log, MemoryBackend, Severity}
-import db/db/core::{LOG}
 import adapter::{DbStore}
 import adapter/postgresql::{open}
-import fixtures/blog::{ask, seed, run}
+import fixtures/blog::{ask, seed, run, answers}
+import fixtures/driver_log::{logged, statements}
 
 def database : DbStore
   url = ENV["CQL_POSTGRES_URL"]? || "postgres://postgres:postgres@localhost:5432/postgres"
@@ -16,18 +15,6 @@ def database : DbStore
   raise "no Postgres at " + url if got.is_a?(Error)
   seed(got)
   got
-end
-
-# The driver's own log of the statements run: their text and arguments.
-def logged : MemoryBackend
-  backend = MemoryBackend.new
-  Log.setup(Severity::Info, backend)
-  LOG.level = Severity::Debug
-  backend
-end
-
-def statements(backend : MemoryBackend) : Array(Hash(String, String))
-  backend.entries.select { |e| e.message == "Executing query" }.map { |e| e.data }
 end
 
 def data(body : String) : Any
@@ -84,13 +71,15 @@ test "every operator binds its value: no statement holds what the client sent" d
   assert_eq data(ask(store, "{ users { id } }"))["users"].as_a.size, 100
 end
 
-test "filters and orders answer what the database holds" do
+test "filters, relationships and pages answer what the database holds" do
   store = database
-  assert_eq ask(store, "{ users(where: {age: {gt: 58}}, orderBy: [{age: DESC}, {id: ASC}], limit: 2) { id age } }"), %({"data":{"users":[{"id":"49","age":59},{"id":"99","age":59}]}})
-  assert_eq ask(store, "{ users(where: {name: {starts_with: \"user1\"}, id: {in: [\"1\", \"10\", \"100\", \"2\"]}}) { id } }"), %({"data":{"users":[{"id":"1"},{"id":"10"},{"id":"100"}]}})
-  assert_eq ask(store, "{ adults(where: {id: {in: [\"7\", \"8\", \"9\", \"10\"]}}) { id } }"), %({"data":{"adults":[{"id":"8"},{"id":"9"},{"id":"10"}]}})
-  assert_eq ask(store, "{ posts(where: {id: {in: [\"1\"]}}) { title author { name } } }"), %({"data":{"posts":[{"title":"post1","author":{"name":"user1"}}]}})
-  assert_eq ask(store, "{ posts(where: {authorId: {is_nil: true}}) { title author { name } } }"), %({"data":{"posts":[{"title":"orphan","author":null}]}})
+  log = logged
+  answers.each do |case_|
+    log.clear
+    assert_eq ask(store, case_[0]), case_[1]
+    assert_eq statements(log).size, case_[2]
+    nil
+  end
 end
 
 test "a lookup by key batches, and an ID that is no number is refused" do

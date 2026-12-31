@@ -1,0 +1,33 @@
+module sqlite_test
+
+# The same answers as `postgres_test.iyi`, from SQLite. Needs `libsqlite3`.
+
+import std/env::{ENV}
+import adapter::{DbStore}
+import adapter/sqlite3::{open}
+import fixtures/blog::{ask, seed, answers}
+import fixtures/driver_log::{logged, statements}
+
+def database : DbStore
+  url = ENV["CQL_SQLITE_URL"]? || "sqlite3:/tmp/graphql-cql-iyi-test.db"
+  got = open(url)
+  raise "no SQLite at " + url if got.is_a?(Error)
+  seed(got)
+  got
+end
+
+test "SQLite answers as Postgres does, in as many statements" do
+  store = database
+  log = logged
+  answers.each do |case_|
+    log.clear
+    assert_eq ask(store, case_[0]), case_[1]
+    assert_eq statements(log).size, case_[2]
+    nil
+  end
+end
+
+test "text that is no number matches no numeric key" do
+  store = database
+  assert_eq ask(store, "{ user(id: \"1abc\") { name } }"), %({"data":{"user":null}})
+end

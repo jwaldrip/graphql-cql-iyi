@@ -134,6 +134,26 @@ pub def ask(store : Store, query : String, variables : String = "{}", admin : Bo
   GraphqlIyi::Testing.run(engine, query, variables: given, context: AppCtx.new(Session.new(store), admin)).json
 end
 
+# Queries and the answer every database gives them, with the number of
+# statements each runs.
+pub def answers : Array({String, String, Int32})
+  [
+    {"{ users(where: {age: {gt: 58}}, orderBy: [{age: DESC}, {id: ASC}], limit: 2) { id age } }", %({"data":{"users":[{"id":"49","age":59},{"id":"99","age":59}]}}), 1},
+    {"{ users(where: {name: {starts_with: \"user1\"}, id: {in: [\"1\", \"10\", \"100\", \"2\"]}}) { id } }", %({"data":{"users":[{"id":"1"},{"id":"10"},{"id":"100"}]}}), 1},
+    {"{ users(where: {name: {contains: \"%\"}}) { id } }", %({"data":{"users":[]}}), 1},
+    {"{ users(where: {name: {ends_with: \"r100\"}}) { id } }", %({"data":{"users":[{"id":"100"}]}}), 1},
+    {"{ users(where: {_or: [{id: {in: [\"3\"]}}, {_not: {age: {lt: 59}}}]}) { id } }", %({"data":{"users":[{"id":"3"},{"id":"49"},{"id":"99"}]}}), 1},
+    {"{ adults(where: {id: {in: [\"7\", \"8\", \"9\", \"10\"]}}) { id } }", %({"data":{"adults":[{"id":"8"},{"id":"9"},{"id":"10"}]}}), 1},
+    {"{ posts(where: {id: {in: [\"1\"]}}) { title author { name } } }", %({"data":{"posts":[{"title":"post1","author":{"name":"user1"}}]}}), 2},
+    {"{ posts(where: {authorId: {is_nil: true}}) { title author { name } } }", %({"data":{"posts":[{"title":"orphan","author":null}]}}), 1},
+    {"{ users(where: {id: {in: [\"9\", \"10\", \"20\"]}}) { firstPost { id } profile { bio user { name } } } }", %({"data":{"users":[{"firstPost":{"id":"13"},"profile":null},{"firstPost":{"id":"14"},"profile":{"bio":"bio10","user":{"name":"user10"}}},{"firstPost":null,"profile":{"bio":"bio20","user":{"name":"user20"}}}]}}), 4},
+    {"{ users(where: {id: {in: [\"2\", \"3\"]}}) { posts(limit: 2, orderBy: [{score: DESC}]) { id score } } }", %({"data":{"users":[{"posts":[{"id":"3","score":3},{"id":"2","score":2}]},{"posts":[{"id":"6","score":6},{"id":"5","score":5}]}]}}), 2},
+    {"{ users(where: {id: {in: [\"3\", \"4\"]}}) { postCount scoreSum scoreAvg firstTitle topScore } }", %({"data":{"users":[{"postCount":3,"scoreSum":15,"scoreAvg":5.0,"firstTitle":"post4","topScore":6},{"postCount":0,"scoreSum":null,"scoreAvg":null,"firstTitle":null,"topScore":null}]}}), 6},
+    {"{ people(last: 2) { nodes { id posts { id } } totalCount } }", %({"data":{"people":{"nodes":[{"id":"99","posts":[{"id":"148"},{"id":"149"},{"id":"150"}]},{"id":"100","posts":[]}],"totalCount":100}}}), 3},
+    {"{ a: user(id: \"1\") { name } b: user(id: \"2\") { name } c: user(id: \"999\") { name } }", %({"data":{"a":{"name":"user1"},"b":{"name":"user2"},"c":null}}), 1},
+  ] of {String, String, Int32}
+end
+
 # Runs one statement of test setup.
 pub def run(store : DbStore, sql : String) : Nil
   done = store.db.exec(sql)

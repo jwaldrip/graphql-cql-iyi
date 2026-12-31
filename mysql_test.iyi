@@ -1,0 +1,29 @@
+module mysql_test
+
+# The same answers as `postgres_test.iyi`, from MySQL. Needs a database it may
+# drop tables in: `CQL_MYSQL_URL`.
+
+import std/env::{ENV}
+import adapter::{DbStore}
+import adapter/mysql8::{open}
+import fixtures/blog::{seed, ask, answers}
+import fixtures/driver_log::{logged, statements}
+
+def database : DbStore
+  url = ENV["CQL_MYSQL_URL"]? || "mysql://root:mysql@127.0.0.1:3306/cql"
+  got = open(url)
+  raise "no MySQL at " + url if got.is_a?(Error)
+  seed(got)
+  got
+end
+
+test "MySQL answers as Postgres does, in as many statements" do
+  store = database
+  log = logged
+  answers.each do |case_|
+    log.clear
+    assert_eq ask(store, case_[0]), case_[1]
+    assert_eq statements(log).size, case_[2]
+    nil
+  end
+end
