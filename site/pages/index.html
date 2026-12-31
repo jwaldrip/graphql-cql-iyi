@@ -10,7 +10,7 @@
 <meta property="og:description" content="One statement per relationship. graphql-iyi's filters on Postgres, MySQL and SQLite.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{base}}">
-<meta property="og:image" content="{{base}}assets/img/card.jpg">
+<meta property="og:image" content="{{base}}assets/img/card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f5b70c">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -31,17 +31,22 @@
 
 <main id="main">
 <section class="hero">
-  <img src="assets/img/tray-full.webp" width="2880" height="1620" fetchpriority="high" alt="A blue pulp egg tray on yolk yellow paper, seen from above, with a white egg in every cup.">
-  <div>
-    <h1>One statement per relationship.</h1>
-    <p>The database half of <a href="https://jwaldrip.github.io/graphql-iyi/">graphql-iyi</a>. It runs the <code>where</code> and <code>orderBy</code> inputs built from your types on Postgres, MySQL or SQLite, and loads what hangs off each row in batches.</p>
-  </div>
+  <h1>One statement per relationship.</h1>
+  <p>The database half of <a href="https://jwaldrip.github.io/graphql-iyi/">graphql-iyi</a>. It runs the <code>where</code> and <code>orderBy</code> inputs built from your types on Postgres, MySQL or SQLite, and loads what hangs off each row in batches.</p>
+  <figure class="batch">
+    <rows statement="1"></rows>
+    <svg viewBox="0 0 100 172" preserveAspectRatio="none" aria-hidden="true"><path d="M0 76C55 76 45 108 100 108M0 140C55 140 45 108 100 108"/></svg>
+    <line lang="sql" src="examples/quickstart.out">select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]</line>
+    <svg viewBox="0 0 100 172" preserveAspectRatio="none" aria-hidden="true"><path d="M0 108C55 108 45 76 100 76M0 108C55 108 45 140 100 140"/></svg>
+    <rows statement="2"></rows>
+    <figcaption>From the quickstart: two users were found, so both of their ids go into one statement, and a count of posts comes back for each.</figcaption>
+  </figure>
 </section>
 
 <section class="trace">
   <div class="asked">
     <h2>Three levels deep, four statements</h2>
-    <p>This is <a href="{{github}}/blob/main/examples/quickstart.iyi">the quickstart's</a> query, with what the Postgres driver logged as it ran, the values it bound, and the rows that came back. CI runs it again and compares every line.</p>
+    <p>This is <a href="{{github}}/blob/main/examples/quickstart.iyi">the quickstart's</a> query, with what the Postgres driver logged as it ran, the values it bound, and the rows each statement returns. CI runs it again and compares every line of the log.</p>
     <div class="query">
       <line lang="graphql" src="examples/quickstart.iyi" part="1">users(where: {name: {neq: $skip}}, orderBy: [{name: ASC}]) {</line>
       <line lang="graphql" src="examples/quickstart.iyi" part="in">name</line>
@@ -53,33 +58,39 @@
   <ol>
     <li data-part="1">
       <line lang="sql" src="examples/quickstart.out">select "id", "name" from "users" where "name" <> $1 order by "name" asc, "id" asc  ["alan"]</line>
-      <eggs rows="ada|grace"></eggs>
+      <rows statement="1"></rows>
       <p>What a client sends is bound as an argument. It is never part of the text.</p>
     </li>
     <li data-part="2">
       <line lang="sql" src="examples/quickstart.out">select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]</line>
-      <eggs rows="3|1"></eggs>
+      <rows statement="2"></rows>
       <p>Counted for every user at once, and only because it was asked for.</p>
     </li>
     <li data-part="3">
       <line lang="sql" src="examples/quickstart.out">select "id", "title", "author_id", "__cql_by" from (select "id", "title", "author_id", "author_id" as "__cql_by", row_number() over (partition by "author_id" order by "id" desc) as "__cql_n" from "posts" where "author_id" in ($1, $2)) as "__cql_rows" where "__cql_n" <= $3 order by "__cql_by", "__cql_n"  ["1", "2", 2]</line>
-      <eggs rows="loops|notes|compilers"></eggs>
-      <p>The limit is two posts for each user, not two in all. Rows past it are never sent.</p>
+      <rows statement="3"></rows>
+      <p>The limit is two posts for each user, not two in all. Ada wrote three, and the oldest is never sent.</p>
     </li>
     <li data-part="4">
       <line lang="sql" src="examples/quickstart.out">select "id", "name" from "users" where "id" in ($1, $2) order by "id" asc  ["1", "2"]</line>
-      <eggs rows="ada|grace"></eggs>
+      <rows statement="4"></rows>
       <p>Then each author, once.</p>
     </li>
   </ol>
 </section>
 
 <section class="each">
-  <img src="assets/img/spoon.webp" width="2880" height="1440" loading="lazy" alt="A single white egg carried in the bowl of an old steel spoon.">
+  <h2>Not one for each row</h2>
   <div>
-    <h2>Not one for each row</h2>
-    <p>Loading every user's posts on their own takes a statement for each user. Here all the keys go in one. When there are more parents than one statement can name, <a href="docs/limits.html">it is loaded in several</a>.</p>
+    <part lang="graphql" src="postgres_test.iyi">{ users { id posts { id author { id name } } } }</part>
+    <p><a href="{{github}}/blob/main/postgres_test.iyi">The tests</a> ask this of 100 users with 150 posts between them. Row by row it would take 251 statements. It has to run in exactly three, and these are the ids of the rows each one returns.</p>
   </div>
+  <dl>
+    <dt>100 users</dt><dd><ids of="users"></ids></dd>
+    <dt>150 posts</dt><dd><ids of="posts"></ids></dd>
+    <dt>75 authors</dt><dd><ids of="authors"></ids></dd>
+  </dl>
+  <p>When there are more parents than one statement can name, <a href="docs/limits.html">the relationship is loaded in several</a>.</p>
 </section>
 
 <section class="says">
@@ -106,35 +117,38 @@ end
 </section>
 
 <section class="stores">
-  <img src="assets/img/cartons.webp" width="1600" height="2000" loading="lazy" alt="Three blue egg cartons, one above another, with white eggs in them.">
-  <div>
-    <h2>Three databases, the same answers</h2>
+  <h2>Three databases, the same answers</h2>
+  <div class="same">
+    <p>One set of queries runs on all three. Each has to give the same rows in the same number of statements. This is one of them:</p>
+    <answer to="scoreSum scoreAvg"></answer>
+  </div>
+  <div class="which">
     <h3>Postgres</h3>
     <p>Import <code>adapter/postgresql</code>. Tested in CI on <code>{{ci:POSTGRES_IMAGE}}</code>.</p>
     <h3>MySQL</h3>
     <p>MySQL 8 or MariaDB. Import <code>adapter/mysql8</code>. Tested in CI on <code>{{ci:MYSQL_IMAGE}}</code>.</p>
     <h3>SQLite</h3>
     <p>3.32 or later. Import <code>adapter/sqlite3</code>. Tested in CI on Ubuntu's <code>libsqlite3</code>.</p>
-    <p>One set of queries runs on all three, and each has to give the same rows in the same number of statements. <a href="docs/databases.html">Where they differ</a>.</p>
+    <p><a href="docs/databases.html">Where they differ</a></p>
   </div>
 </section>
 
 <section class="absent">
-  <img src="assets/img/tray-empty.webp" width="2880" height="1620" loading="lazy" alt="The same egg tray with nothing in it.">
-  <div>
-    <h2>Not here</h2>
-    <p>Writes.</p>
-    <p>Composite keys, and many-to-many through a join table.</p>
-    <p>Connections on a <code>has_many</code>. Only a root list can be a connection.</p>
-    <p>Text keys that only the database's collation calls equal.</p>
-  </div>
+  <h2>Not here</h2>
+  <table>
+    <tr><th scope="row">Writes</th><td>Use <code>iyilang/db</code> in your mutations, then <code>session.clear</code>.</td></tr>
+    <tr><th scope="row">Composite keys</th><td>A table has one key column.</td></tr>
+    <tr><th scope="row">Many-to-many</th><td>Nothing reads through a join table.</td></tr>
+    <tr><th scope="row">Connections on a <code>has_many</code></th><td>Only a root list can be a connection.</td></tr>
+    <tr><th scope="row">Text keys only the collation calls equal</th><td>A relationship joins rows by the key's exact text.</td></tr>
+  </table>
 </section>
 </main>
 
 <footer class="contents">
   {{index}}
   <p>By <a href="https://jasonwaldrip.com">Jason Waldrip</a>. MIT license. Built on <a href="https://jwaldrip.github.io/graphql-iyi/">graphql-iyi</a> and <a href="https://github.com/iyilang/db">iyilang/db</a>.</p>
-  <p>The photographs are generated. The code and its output are not: each block is checked against the file it is copied from.</p>
+  <p>Each block of code and output is checked against the file it is copied from. Written with AI assistance.</p>
 </footer>
 <script>
   // Marks the part of the query whose statement is being read.

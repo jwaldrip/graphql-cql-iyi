@@ -7,6 +7,7 @@
 // dash or an emoji the house style does not use.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const site = dirname(fileURLToPath(import.meta.url));
@@ -57,7 +58,8 @@ const TOKENS = {
   iyi: /(?<note>#(?!\{).*)|(?<text>%?"(?:\\.|[^"\\])*")|(?<mark>@\[)|(?<name>[A-Za-z_]\w*[?!]?)|(?<rest>[^A-Za-z_"#@%]+|.)/g,
   graphql: /(?<note>#.*)|(?<text>"""[^]*?"""|"(?:\\.|[^"\\])*")|(?<mark>@\w+)|(?<name>[$]?[A-Za-z_]\w*)|(?<rest>[^A-Za-z_"#@$]+|.)/g,
   ts: /(?<note>\/\/.*)|(?<text>"(?:\\.|[^"\\])*"|`[^`]*`)|(?<name>[A-Za-z_$][\w$]*)|(?<rest>[^A-Za-z_$"`/]+|.)/g,
-  sql: /(?<text>"[^"]*")|(?<mark>\$\d+)|(?<name>[A-Za-z_]\w*)|(?<rest>[^A-Za-z_"$]+|.)/g,
+  // The driver logs a statement, then the values it bound.
+  sql: /(?<bound>\[.*\]$)|(?<mark>\$\d+)|(?<name>[A-Za-z_]\w*)|(?<rest>"[^"]*"|[^A-Za-z_"$[]+|.)/gm,
   json: /(?<key>"(?:\\.|[^"\\])*"(?=:))|(?<text>"(?:\\.|[^"\\])*")|(?<rest>[^"]+)/g,
 };
 
@@ -182,18 +184,64 @@ function samplesIn(html, where) {
       const attributes = (part.startsWith("in") ? ' class="in"' : "") + (/\d/.test(part) ? ` data-part="${part.replace(/^in /, "")}"` : "");
       return `<code${attributes}>${paint(code, lang)}</code>`;
     })
-    .replace(/<eggs rows="([^"]+)"><\/eggs>/g, (_, rows) => eggs(rows.split("|"), where));
+    .replace(/<rows statement="(\d)"><\/rows>/g, (_, n) => table(answered[n - 1]))
+    .replace(/<part lang="(\w+)" src="([^"]+)">([^]*?)<\/part>/g, (_, lang, source, code) => {
+      // Text from the middle of a line.
+      if (!read(source).includes(code)) problems.push(`${where}: not in ${source}: ${code}`);
+      return `<code>${paint(code, lang)}</code>`;
+    })
+    .replace(/<answer to="([^"]+)"><\/answer>/g, (_, asked) => answer(asked, where))
+    .replace(/<ids of="(\w+)"><\/ids>/g, (_, level) => hundred[level].join(" "));
 }
 
-// The rows a statement answered, one to an egg. Each value is one the quickstart printed.
-function eggs(rows, where) {
-  const answer = read("examples/quickstart.out").split("\n")[0];
-  const drawn = rows.map((row) => {
-    if (!answer.includes(`:"${row}"`) && !answer.includes(`:${row},`)) problems.push(`${where}: the quickstart did not answer ${row}`);
-    return `<svg viewBox="0 0 120 150" aria-hidden="true"><path d="M60 4C88 4 114 52 114 88 114 124 90 146 60 146S6 124 6 88C6 52 32 4 60 4Z"/><text x="60" y="96">${escape(row)}</text></svg>`;
-  });
-  return `<div class="eggs" role="img" aria-label="Rows: ${rows.map(escape).join(", ")}">${drawn.join("")}</div>`;
+// Rows as the table they are.
+function table(rows) {
+  const cells = (tag, values) => `<tr>${values.map((value) => `<${tag}>${escape(String(value))}</${tag}>`).join("")}</tr>`;
+  return `<div class="rows" tabindex="0"><table><thead>${cells("th", Object.keys(rows[0]))}</thead><tbody>${rows.map((row) => cells("td", Object.values(row))).join("")}</tbody></table></div>`;
 }
+
+// The rows each statement in quickstart.out answers. The program prints the
+// statements but not their rows, so each one is run here, with the values it
+// bound, over the tables quickstart.iyi makes. SQLite calls a count `count(*)`
+// where Postgres, which the log is from, calls it `count`.
+const answered = (() => {
+  const db = new DatabaseSync(":memory:");
+  for (const [, sql] of read("examples/quickstart.iyi").matchAll(/^    "((?:drop|create|insert) .*)",$/gm)) db.exec(sql);
+  const [printed, ...log] = read("examples/quickstart.out").trim().split("\n");
+  return log.map((line, n) => {
+    const [, sql, bound] = line.match(/^(.*)  (\[.*\])$/);
+    const rows = db.prepare(sql).all(Object.fromEntries(JSON.parse(bound).map((value, i) => [`$${i + 1}`, value])));
+    if (rows.length === 0) problems.push(`examples/quickstart.out: statement ${n + 1} answers no rows`);
+    for (const { name, title } of rows) {
+      if (!printed.includes(`"${name ?? title}"`) && (name ?? title)) problems.push(`examples/quickstart.out: ${name ?? title} is not in the answer`);
+    }
+    return rows.map((row) => Object.fromEntries(Object.entries(row).map(([column, value]) => [column === "count(*)" ? "count" : column, value])));
+  });
+})();
+
+// The answer the tests on every database expect of a query in fixtures/blog.iyi.
+function answer(asked, where) {
+  const cases = [...read("fixtures/blog.iyi").matchAll(/^ +\{"((?:\\.|[^"\\])*)", %\((.*)\), (\d+)\},$/gm)];
+  const found = cases.find(([, query]) => query.includes(asked));
+  if (!found) return problems.push(`${where}: no query in fixtures/blog.iyi has ${asked}`), "";
+  const [, query, json, statements] = found;
+  // The number as it was written: 5.0, not 5.
+  const [rows] = Object.values(JSON.parse(json, (_, value, { source }) => (typeof value === "number" ? source : value)).data);
+  return `<code>${paint(query.replaceAll('\\"', '"'), "graphql")}</code>${table(rows)}<p>${statements} statements on each.</p>`;
+}
+
+// The ids behind "100 users with their posts and authors are exactly 3
+// statements" in postgres_test.iyi, by the rule fixtures/blog.iyi seeds with:
+// user n wrote n % 4 posts, numbered as they come.
+check("  while n <= 100", "fixtures/blog.iyi", "site/build.mjs");
+check("    while i < n % 4\n      post += 1", "fixtures/blog.iyi", "site/build.mjs");
+check('test "100 users with their posts and authors are exactly 3 statements" do', "postgres_test.iyi", "site/build.mjs");
+const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+const hundred = {
+  users: upTo(100),
+  posts: upTo(upTo(100).reduce((sum, n) => sum + (n % 4), 0)),
+  authors: upTo(100).filter((n) => n % 4 > 0),
+};
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "docs"), { recursive: true });
@@ -204,7 +252,7 @@ const page = (path) => readFileSync(join(site, "pages", path), "utf8");
 const index = `<ol>${DOCS.map(([name, title, about]) => `<li><a href="docs/${name}.html">${title}</a><span>${about}</span></li>`).join("")}</ol>`;
 
 writeFileSync(join(out, "index.html"), fill(samplesIn(page("index.html"), "pages/index.html"), { mark, index, base: BASE, github: GITHUB }));
-writeFileSync(join(out, "404.html"), fill(page("404.html"), { mark, base: BASE, github: GITHUB }));
+writeFileSync(join(out, "404.html"), fill(page("404.html"), { mark, index, base: BASE, github: GITHUB }));
 
 DOCS.forEach(([name, label, about], n) => {
   const source = `site/docs/${name}.md`;
