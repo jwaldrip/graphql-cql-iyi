@@ -20,7 +20,7 @@ relationships that load in batches.
 iyi 0.22.0.
 
 ```sh
-iyi get github.com/jwaldrip/graphql-iyi@v0.1.0 --as graphql
+iyi get github.com/jwaldrip/graphql-iyi@v0.1.1 --as graphql
 iyi get github.com/jwaldrip/graphql-cql-iyi --as graphql_cql
 iyi get github.com/iyilang/db@v0.6.0 --as db
 ```
