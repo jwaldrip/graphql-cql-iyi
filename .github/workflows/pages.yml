@@ -1,0 +1,63 @@
+name: Pages
+
+# The website in site/, published to https://jwaldrip.github.io/graphql-cql-iyi/
+# from main. Pull requests build it, which also checks every code sample that
+# names a file, in it and in README.md, against that file.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  # The stoop action attests the proof store it saves.
+  id-token: write
+
+env:
+  NODE_VERSION: 24.24.0
+
+jobs:
+  build:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@v0
+        with:
+          scope: site
+          identity-env: NODE_VERSION
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - shell: stoop sh {0}
+        run: node site/build.mjs
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Not wrapped: a skip would leave nothing to publish.
+      - run: node site/build.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/_site
+      - id: deployment
+        uses: actions/deploy-pages@v4

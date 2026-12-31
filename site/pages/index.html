@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>graphql-cql-iyi: graphql-iyi's filters and relationships on a database</title>
+<meta name="description" content="Runs graphql-iyi's filters on Postgres, MySQL or SQLite, and adds relationships and aggregates that load in one statement each.">
+<link rel="canonical" href="{{base}}">
+<meta property="og:title" content="graphql-cql-iyi">
+<meta property="og:description" content="One statement per relationship. graphql-iyi's filters on Postgres, MySQL and SQLite.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{base}}">
+<meta property="og:image" content="{{base}}assets/img/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#cadfae">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body class="home">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="masthead">
+  <a class="name" href="./">{{mark}}graphql-cql-iyi</a>
+  <nav aria-label="Site">
+    <a href="docs/getting-started.html">Getting started</a>
+    <a href="docs/relationships.html">Relationships</a>
+    <a href="docs/limits.html">Limits</a>
+    <a href="{{github}}">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <img src="assets/img/rows.webp" width="2880" height="1440" fetchpriority="high" alt="Six strips of orange film negative laid in even rows on green paper, their frames lined up like the columns of a table.">
+  <div>
+    <h1>One statement per relationship.</h1>
+    <p>The database half of <a href="https://jwaldrip.github.io/graphql-iyi/">graphql-iyi</a>. It runs the <code>where</code> and <code>orderBy</code> inputs built from your types on Postgres, MySQL or SQLite, and loads what hangs off each row in batches, however many rows there are.</p>
+  </div>
+</section>
+
+<section class="ran">
+  <h2>Three levels deep, four statements</h2>
+  <p>Each part of <a href="{{github}}/blob/main/examples/quickstart.iyi">the quickstart's</a> query, and what the Postgres driver logged as it ran, with the values it bound. CI runs it again and compares every line.</p>
+  <table>
+    <thead><tr><th scope="col">Asked</th><th scope="col">Ran</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><line lang="graphql" src="examples/quickstart.iyi">users(where: {name: {neq: $skip}}, orderBy: [{name: ASC}]) {</line><p>What a client sends is bound as an argument. It is never part of the text.</p></td>
+        <td><line lang="sql" src="examples/quickstart.out">select "id", "name" from "users" where "name" <> $1 order by "name" asc, "id" asc  ["alan"]</line></td>
+      </tr>
+      <tr>
+        <td><line lang="graphql" src="examples/quickstart.iyi">postCount</line><p>Counted for every user at once, and only because it was asked for.</p></td>
+        <td><line lang="sql" src="examples/quickstart.out">select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]</line></td>
+      </tr>
+      <tr>
+        <td><line lang="graphql" src="examples/quickstart.iyi">posts(limit: 2, orderBy: [{id: DESC}]) { title author { name } }</line><p>The limit is two posts for each user, not two in all. Then each author, once.</p></td>
+        <td><line lang="sql" src="examples/quickstart.out">select "id", "title", "author_id", "__cql_by" from (select "id", "title", "author_id", "author_id" as "__cql_by", row_number() over (partition by "author_id" order by "id" desc) as "__cql_n" from "posts" where "author_id" in ($1, $2)) as "__cql_rows" where "__cql_n" <= $3 order by "__cql_by", "__cql_n"  ["1", "2", 2]</line>
+        <line lang="sql" src="examples/quickstart.out">select "id", "name" from "users" where "id" in ($1, $2) order by "id" asc  ["1", "2"]</line></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="says">
+  <img src="assets/img/clip.webp" width="1500" height="1700" loading="lazy" alt="Strips of film in rows, one of them held by a black clip.">
+  <div>
+    <h2>A relationship is one line</h2>
+    <p>The class is already the GraphQL type. Name its table, and say how the rows point at each other.</p>
+    <sample lang="iyi" src="examples/quickstart.iyi">
+class User
+  graphql_type
+  graphql_table "users"
+  graphql_row
+
+  field id : ID
+  field name : String
+
+  has_many posts : Post, foreign_key: "author_id"
+  has_count post_count, of: Post, foreign_key: "author_id"
+end
+</sample>
+    <p>A field that <code>authorize</code> hides from a viewer cannot be filtered, ordered or aggregated by them either. The answer is <code>FORBIDDEN</code>, and no statement runs.</p>
+  </div>
+</section>
+
+<section class="stores">
+  <h2>Three databases, the same answers</h2>
+  <img src="assets/img/cans.webp" width="2880" height="1234" loading="lazy" alt="Three closed round metal cans in a row, large, medium and small.">
+  <table>
+    <thead><tr><td></td><th scope="col">Postgres</th><th scope="col">MySQL</th><th scope="col">SQLite</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Import</th><td data-label="Postgres"><code>adapter/postgresql</code></td><td data-label="MySQL"><code>adapter/mysql8</code></td><td data-label="SQLite"><code>adapter/sqlite3</code></td></tr>
+      <tr><th scope="row">Runs on</th><td data-label="Postgres">Postgres</td><td data-label="MySQL">MySQL 8 or MariaDB</td><td data-label="SQLite">SQLite 3.32 or later</td></tr>
+      <tr><th scope="row">Tested in CI on</th><td data-label="Postgres"><code>{{ci:POSTGRES_IMAGE}}</code></td><td data-label="MySQL"><code>{{ci:MYSQL_IMAGE}}</code></td><td data-label="SQLite">Ubuntu's <code>libsqlite3</code></td></tr>
+    </tbody>
+  </table>
+  <p>One set of queries runs on all three, and each has to give the same rows in the same number of statements. <a href="docs/databases.html">Where they differ</a>.</p>
+</section>
+
+<section class="absent">
+  <h2>Not here</h2>
+  <ul>
+    <li>Writes.</li>
+    <li>Composite keys, and many-to-many through a join table.</li>
+    <li>Connections on a <code>has_many</code>. Only a root list can be a connection.</li>
+    <li>Text keys that only the database's collation calls equal.</li>
+  </ul>
+</section>
+</main>
+
+<footer class="contents">
+  <h2>Documentation</h2>
+  {{index}}
+  <p>By <a href="https://jasonwaldrip.com">Jason Waldrip</a>. MIT license. Built on <a href="https://jwaldrip.github.io/graphql-iyi/">graphql-iyi</a> and <a href="https://github.com/iyilang/db">iyilang/db</a>.</p>
+  <p>The photographs are generated. The code and its output are not: each block names the file it is copied from.</p>
+</footer>
+</body>
+</html>

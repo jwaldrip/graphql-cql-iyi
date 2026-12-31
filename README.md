@@ -1,4 +1,6 @@
-# graphql-cql-iyi
+<p align="center">
+  <a href="https://jwaldrip.github.io/graphql-cql-iyi/"><img src="site/assets/img/readme.jpg" width="100%" alt="graphql-cql-iyi. One statement per relationship."></a>
+</p>
 
 The database half of [graphql-iyi](https://github.com/jwaldrip/graphql-iyi)'s CQL.
 graphql-iyi builds `where` and `orderBy` inputs from your types and imports no
@@ -10,6 +12,8 @@ relationships that load in batches.
 - `has_count`, `has_sum`, `has_avg`, `has_min`, `has_max`: asked only when selected, grouped in one statement.
 - Root lists and Relay connections with keyset cursors.
 - Every value is bound as an argument. Table and column names come from your code.
+
+[Getting started](https://jwaldrip.github.io/graphql-cql-iyi/docs/getting-started.html) · [Relationships](https://jwaldrip.github.io/graphql-cql-iyi/docs/relationships.html) · [Aggregates](https://jwaldrip.github.io/graphql-cql-iyi/docs/aggregates.html) · [Limits](https://jwaldrip.github.io/graphql-cql-iyi/docs/limits.html)
 
 ## Install
 
@@ -28,7 +32,7 @@ graphql-iyi is not tagged yet, so it is taken from its `graphql` branch.
 This is [`examples/quickstart.iyi`](examples/quickstart.iyi), which CI builds and
 runs against Postgres. The types:
 
-```iyi
+```iyi examples/quickstart.iyi
 class User
   graphql_type
   graphql_table "users"
@@ -65,7 +69,7 @@ end
 
 The context holds a `Session`, one per request:
 
-```iyi
+```iyi examples/quickstart.iyi
 class AppCtx
   getter cql : Session
 
@@ -99,7 +103,7 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres iyi run quicks
 
 For this query, with `$skip` set to `"alan"`:
 
-```graphql
+```graphql examples/quickstart.iyi
 query($skip: String) {
   users(where: {name: {neq: $skip}}, orderBy: [{name: ASC}]) {
     name
@@ -111,7 +115,7 @@ query($skip: String) {
 
 it prints the answer, then each statement the driver ran with its arguments:
 
-```text
+```text examples/quickstart.out
 {"data":{"users":[{"name":"ada","postCount":3,"posts":[{"title":"loops","author":{"name":"ada"}},{"title":"notes","author":{"name":"ada"}}]},{"name":"grace","postCount":1,"posts":[{"title":"compilers","author":{"name":"grace"}}]}]}}
 select "id", "name" from "users" where "name" <> $1 order by "name" asc, "id" asc  ["alan"]
 select "author_id", count(*) from "posts" where "author_id" in ($1, $2) group by "author_id"  ["1", "2"]
