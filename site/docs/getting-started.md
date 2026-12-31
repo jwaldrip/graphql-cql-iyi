@@ -87,14 +87,14 @@ raise "no Postgres at " + url if store.is_a?(Error)
 
 ## Run it
 
-[`examples/quickstart.iyi`](https://github.com/jwaldrip/graphql-cql-iyi/blob/main/examples/quickstart.iyi) is all of the above with two tables of data. From a clone, with a Postgres you do not mind it creating `users` and `posts` in:
+[`examples/quickstart.iyi`](https://github.com/jwaldrip/graphql-cql-iyi/blob/main/examples/quickstart.iyi) is all of the above with two tables of data. **It drops and creates `users` and `posts`**, so give it a database with neither. From a clone:
 
 ```sh README.md
 cd examples
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres iyi run quickstart.iyi
 ```
 
-It drops those two tables first if they exist. This is its query, with `$skip` set to `"alan"`:
+This is its query, with `$skip` set to `"alan"`:
 
 ```graphql examples/quickstart.iyi
 query($skip: String) {
