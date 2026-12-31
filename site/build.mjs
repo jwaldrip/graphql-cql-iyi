@@ -177,10 +177,22 @@ function fill(template, values) {
 function samplesIn(html, where) {
   return html
     .replace(/<sample lang="(\w+)"(?: src="([^"]+)")?>\n?([^]*?)<\/sample>/g, (_, lang, source, code) => sample(code, `${lang} ${source ?? ""}`, where))
-    .replace(/<line lang="(\w+)" src="([^"]+)">([^]*?)<\/line>/g, (_, lang, source, code) => {
+    .replace(/<line lang="(\w+)" src="([^"]+)"(?: part="([^"]+)")?>([^]*?)<\/line>/g, (_, lang, source, part = "", code) => {
       check(code, source, where);
-      return `<code>${paint(code, lang)}</code>`;
-    });
+      const attributes = (part.startsWith("in") ? ' class="in"' : "") + (/\d/.test(part) ? ` data-part="${part.replace(/^in /, "")}"` : "");
+      return `<code${attributes}>${paint(code, lang)}</code>`;
+    })
+    .replace(/<eggs rows="([^"]+)"><\/eggs>/g, (_, rows) => eggs(rows.split("|"), where));
+}
+
+// The rows a statement answered, one to an egg. Each value is one the quickstart printed.
+function eggs(rows, where) {
+  const answer = read("examples/quickstart.out").split("\n")[0];
+  const drawn = rows.map((row) => {
+    if (!answer.includes(`:"${row}"`) && !answer.includes(`:${row},`)) problems.push(`${where}: the quickstart did not answer ${row}`);
+    return `<svg viewBox="0 0 120 150" aria-hidden="true"><path d="M60 4C88 4 114 52 114 88 114 124 90 146 60 146S6 124 6 88C6 52 32 4 60 4Z"/><text x="60" y="96">${escape(row)}</text></svg>`;
+  });
+  return `<div class="eggs" role="img" aria-label="Rows: ${rows.map(escape).join(", ")}">${drawn.join("")}</div>`;
 }
 
 rmSync(out, { recursive: true, force: true });
@@ -197,13 +209,11 @@ writeFileSync(join(out, "404.html"), fill(page("404.html"), { mark, base: BASE, 
 DOCS.forEach(([name, label, about], n) => {
   const source = `site/docs/${name}.md`;
   const { title, headings, html } = markdown(fill(read(source), {}), source);
-  const nav = DOCS.map(([other, text]) => {
-    if (other !== name) return `<li><a href="${other}.html">${text}</a></li>`;
-    return `<li><a href="${other}.html" aria-current="page">${text}</a><ol>${headings.map((h) => `<li><a href="#${h.id}">${h.text}</a></li>`).join("")}</ol></li>`;
-  }).join("");
+  const nav = DOCS.map(([other, text]) => `<li><a href="${other}.html"${other === name ? ' aria-current="page"' : ""}>${text}</a></li>`).join("");
+  const toc = headings.map((h) => `<li><a href="#${h.id}">${h.text}</a></li>`).join("");
   const next = DOCS[n + 1];
   const values = {
-    mark, nav, title: inline(title), plain: title.replace(/`/g, ""), about, body: html, source, base: BASE, github: GITHUB, name,
+    mark, nav, toc, title: inline(title), plain: title.replace(/`/g, ""), about, body: html, source, base: BASE, github: GITHUB, name,
     next: next ? `<a class="next" href="${next[0]}.html">Next: ${next[1]}</a>` : "",
   };
   writeFileSync(join(out, "docs", `${name}.html`), fill(page("doc.html"), values));
