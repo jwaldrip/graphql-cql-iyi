@@ -48,7 +48,7 @@ pub class DbStore
     end
     return once(statement.text, args) unless @keeps_statements
     @db.query(statement.text, args: args) do |rs|
-      collect(rs)
+      collect(rs).as(Array(Array(Datum)) | GraphQLError | DBError)
     end
   end
 
@@ -64,9 +64,10 @@ pub class DbStore
       @db.using_connection do |connection|
         prepared = connection.build_prepared_statement(text)!
         defer prepared.close
-        prepared.query(args: args) do |rs|
-          collect(rs)
+        answer = prepared.query(args: args) do |rs|
+          collect(rs).as(Array(Array(Datum)) | GraphQLError | DBError)
         end
+        answer.as(Array(Array(Datum)) | GraphQLError | DBError)
       end
     end
   end
