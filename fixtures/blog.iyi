@@ -10,10 +10,10 @@ import std/json::{JSON, Any}
 import graphql/execution::{ID, Call, Later}
 import graphql/wire::{Context, GraphQLError}
 import graphql/relay::{Connection}
-import graphql/cql::{graphql_table, graphql_row, Filter, Order, plan, Store}
+import graphql/cql::{Table, Filter, Order, plan, Store}
 import graphql/cql/tree::{compare, Op, Datum}
 import queries::{Session, CqlContext, all, from_plan, paginate, one}
-import relations::{belongs_to, has_many, has_one, has_count, has_sum, has_avg, has_min, has_max}
+import relations::{belongs_to, has_many, has_one, required, has_count, has_sum, has_avg, has_min, has_max}
 import adapter::{DbStore}
 
 pub class AppCtx
@@ -30,70 +30,131 @@ end
 impl CqlContext for AppCtx
 end
 
+@[Table("users")]
 pub class User
-  graphql_type
-  graphql_table "users"
-  graphql_row
+  def initialize(@id : ID, @name : String, @age : Int32, @email : String?)
+  end
 
   # `email` is for admins only.
-  authorize AppCtx do |ctx|
+  @[Authorize]
+  def self.access(ctx : AppCtx) : Access
     ctx.admin ? Access.all : Access.only("id", "name", "age", "posts", "topPosts", "firstPost", "profile", "postCount", "scoreSum", "scoreAvg", "firstTitle", "topScore")
   end
 
-  field id : ID
-  field name : String
-  field age : Int32
-  field email : String?
+  @[Field]
+  getter id : ID
 
-  has_many posts : Post, foreign_key: "author_id"
-  has_many top_posts : Post, foreign_key: "author_id", limit: 2
-  has_one first_post : Post?, foreign_key: "author_id"
-  has_one profile : Profile?, foreign_key: "user_id"
-  has_count post_count, of: Post, foreign_key: "author_id"
-  has_sum score_sum : Int32?, of: Post, field: "score", foreign_key: "author_id"
-  has_avg score_avg : Float64?, of: Post, field: "score", foreign_key: "author_id"
-  has_min first_title : String?, of: Post, field: "title", foreign_key: "author_id"
-  has_max top_score : Int32?, of: Post, field: "score", foreign_key: "author_id"
+  @[Field]
+  getter name : String
+
+  @[Field]
+  getter age : Int32
+
+  @[Field]
+  getter email : String?
+
+  @[Field]
+  def posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil, limit : Int32? = nil) : Later(Array(Post))
+    has_many(self, Post, info, "author_id", where, order_by, limit)
+  end
+
+  @[Field]
+  def top_posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil, limit : Int32? = nil) : Later(Array(Post))
+    has_many(self, Post, info, "author_id", where, order_by, limit, most: 2)
+  end
+
+  @[Field]
+  def first_post(info : Call) : Later(Post?)
+    has_one(self, Post, info, "author_id")
+  end
+
+  @[Field]
+  def profile(info : Call) : Later(Profile?)
+    has_one(self, Profile, info, "user_id")
+  end
+
+  @[Field]
+  def post_count(info : Call, where : Filter(Post)? = nil) : Later(Int32 | GraphQLError)
+    has_count(self, Post, info, "author_id", where)
+  end
+
+  @[Field]
+  def score_sum(info : Call, where : Filter(Post)? = nil) : Later(Int32? | GraphQLError)
+    has_sum(Int32?, self, Post, info, "score", "author_id", where)
+  end
+
+  @[Field]
+  def score_avg(info : Call, where : Filter(Post)? = nil) : Later(Float64? | GraphQLError)
+    has_avg(Float64?, self, Post, info, "score", "author_id", where)
+  end
+
+  @[Field]
+  def first_title(info : Call, where : Filter(Post)? = nil) : Later(String? | GraphQLError)
+    has_min(String?, self, Post, info, "title", "author_id", where)
+  end
+
+  @[Field]
+  def top_score(info : Call, where : Filter(Post)? = nil) : Later(Int32? | GraphQLError)
+    has_max(Int32?, self, Post, info, "score", "author_id", where)
+  end
 end
 
+@[Table("posts")]
 pub class Post
-  graphql_type
-  graphql_table "posts"
-  graphql_row
+  def initialize(@id : ID, @author_id : ID?, @title : String, @score : Int32)
+  end
 
   # `score` is for admins only.
-  authorize AppCtx do |ctx|
+  @[Authorize]
+  def self.access(ctx : AppCtx) : Access
     ctx.admin ? Access.all : Access.only("id", "authorId", "title", "author")
   end
 
-  field id : ID
-  field author_id : ID?
-  field title : String
-  field score : Int32
+  @[Field]
+  getter id : ID
 
-  belongs_to author : User?, foreign_key: "author_id"
+  @[Field]
+  getter author_id : ID?
+
+  @[Field]
+  getter title : String
+
+  @[Field]
+  getter score : Int32
+
+  @[Field]
+  def author(info : Call) : Later(User?)
+    belongs_to(self, User, info, "author_id")
+  end
 end
 
+@[Table("profiles")]
 pub class Profile
-  graphql_type
-  graphql_table "profiles"
-  graphql_row
+  def initialize(@id : ID, @user_id : ID, @bio : String)
+  end
 
   # Only admins may read a profile's `id`.
-  authorize AppCtx do |ctx|
+  @[Authorize]
+  def self.access(ctx : AppCtx) : Access
     ctx.admin ? Access.all : Access.only("bio", "user")
   end
 
-  field id : ID
-  field user_id : ID
-  field bio : String
+  @[Field]
+  getter id : ID
 
-  belongs_to user : User, foreign_key: "user_id"
+  @[Field]
+  getter user_id : ID
+
+  @[Field]
+  getter bio : String
+
+  @[Field]
+  def user(info : Call) : Later(User | GraphQLError)
+    required(belongs_to(self, User, info, "user_id"))
+  end
 end
 
 pub class Query
-  graphql_type
-
   @[Field]
   def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil, limit : Int32? = nil) : Later(Array(User) | GraphQLError)
     all(User, info, where, order_by, limit)

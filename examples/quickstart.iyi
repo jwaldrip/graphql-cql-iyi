@@ -5,9 +5,9 @@ import graphql/engine
 import graphql/testing
 import graphql/execution::{ID, Call, Later}
 import graphql/wire::{Context, GraphQLError}
-import graphql/cql::{graphql_table, graphql_row, Filter, Order}
+import graphql/cql::{Table, Filter, Order}
 import graphql_cql/queries::{Session, CqlContext, all}
-import graphql_cql/relations::{belongs_to, has_many, has_count}
+import graphql_cql/relations::{belongs_to, required, has_many, has_count}
 import graphql_cql/adapter/postgresql::{open}
 import graphql_cql/adapter::{DbStore}
 import db/db/core::{LOG}
@@ -15,33 +15,49 @@ import std/env::{ENV}
 import std/log::{Log, MemoryBackend, Severity}
 
 # Types that name each other share a file: `import` cannot form a cycle.
+@[Table("users")]
 class User
-  graphql_type
-  graphql_table "users"
-  graphql_row
+  def initialize(@id : ID, @name : String)
+  end
 
-  field id : ID
-  field name : String
+  @[Field]
+  getter id : ID
 
-  has_many posts : Post, foreign_key: "author_id"
-  has_count post_count, of: Post, foreign_key: "author_id"
+  @[Field]
+  getter name : String
+
+  @[Field]
+  def posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil, limit : Int32? = nil) : Later(Array(Post))
+    has_many(self, Post, info, "author_id", where, order_by, limit)
+  end
+
+  @[Field]
+  def post_count(info : Call, where : Filter(Post)? = nil) : Later(Int32 | GraphQLError)
+    has_count(self, Post, info, "author_id", where)
+  end
 end
 
+@[Table("posts")]
 class Post
-  graphql_type
-  graphql_table "posts"
-  graphql_row
+  def initialize(@id : ID, @title : String, @author_id : ID)
+  end
 
-  field id : ID
-  field title : String
-  field author_id : ID
+  @[Field]
+  getter id : ID
 
-  belongs_to author : User, foreign_key: "author_id"
+  @[Field]
+  getter title : String
+
+  @[Field]
+  getter author_id : ID
+
+  @[Field]
+  def author(info : Call) : Later(User | GraphQLError)
+    required(belongs_to(self, User, info, "author_id"))
+  end
 end
 
 class Query
-  graphql_type
-
   @[Field]
   def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Array(User) | GraphQLError)
     all(User, info, where, order_by)
