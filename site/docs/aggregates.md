@@ -3,24 +3,31 @@
 A number about the rows that point at a parent. It is asked only when a query selects it, and grouped, so one statement answers for every parent.
 
 ```iyi fixtures/blog.iyi
-  has_count post_count, of: Post, foreign_key: "author_id"
-  has_sum score_sum : Int32?, of: Post, field: "score", foreign_key: "author_id"
-  has_avg score_avg : Float64?, of: Post, field: "score", foreign_key: "author_id"
-  has_min first_title : String?, of: Post, field: "title", foreign_key: "author_id"
-  has_max top_score : Int32?, of: Post, field: "score", foreign_key: "author_id"
+  @[Field]
+  def post_count(info : Call, where : Filter(Post)? = nil) : Later(Int32 | GraphQLError)
+    has_count(self, Post, info, "author_id", where)
+  end
+
+  @[Field]
+  def score_sum(info : Call, where : Filter(Post)? = nil) : Later(Int32? | GraphQLError)
+    has_sum(Int32?, self, Post, info, "score", "author_id", where)
+  end
 ```
 
-`field:` is the GraphQL name. Each of these takes a `where`, so a query can count only some of the rows.
+`has_sum` is given the type to answer, then the row, the type it reads, the `Call`, the field to add up by its GraphQL name, and the foreign key. The other three read the same way:
 
-| Declaration | GraphQL field |
+| Call | What it answers |
 |---|---|
-| `has_count post_count, of: Post, foreign_key: "author_id"` | `postCount(where:): Int!` |
-| `has_sum total : Int32?, of: Post, field: "score", foreign_key: "author_id"` | `total(where:): Int` |
+| `has_avg(Float64?, self, Post, info, "score", "author_id", where)` | `Later(Float64? \| GraphQLError)` |
+| `has_min(String?, self, Post, info, "title", "author_id", where)` | `Later(String? \| GraphQLError)` |
+| `has_max(Int32?, self, Post, info, "score", "author_id", where)` | `Later(Int32? \| GraphQLError)` |
+
+Each takes a `where`, so a query can count only some of the rows. Leave it out of the method and the call, and clients are not offered it.
 
 ## Parents with no rows
 
-A count is 0. The others are null, so declare them nilable.
+A count is 0. The others are null, so ask for a nilable type.
 
 ## Who may read what
 
-A viewer whom `authorize` hides a field from cannot aggregate it. The answer is `FORBIDDEN`, and no statement runs.
+A viewer whom `@[Authorize]` hides a field from cannot aggregate it. The answer is `FORBIDDEN`, and no statement runs.

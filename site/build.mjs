@@ -49,7 +49,7 @@ function check(code, source, where) {
 }
 
 const WORDS = {
-  iyi: /^(module|import|pub|class|struct|trait|impl|for|enum|def|abstract|private|end|do|if|unless|else|elsif|case|when|then|while|return|nil|true|false|self|getter|property|on|as|forall|graphql_\w+|field|authorize|has_\w+|belongs_to|test|puts)$/,
+  iyi: /^(module|import|pub|class|struct|trait|impl|for|enum|def|abstract|private|end|do|if|unless|else|elsif|case|when|then|while|return|nil|true|false|self|getter|property|on|as|forall|test|puts)$/,
   graphql: /^(query|mutation|subscription|fragment|on|type|interface|union|enum|input|scalar|implements|directive|extend|schema|true|false|null)$/,
   sql: /^(select|from|where|in|as|order|group|by|asc|desc|over|partition|and|or|not|row_number|count)$/,
   ts: /^(import|export|from|const|let|new|return|async|await|function|for|of|if|else|continue|yield|type|throw|true|false|null|undefined)$/,
