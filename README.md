@@ -17,13 +17,19 @@ relationships that load in batches.
 
 ## Install
 
-iyi 0.22.0.
+v0.2.0 needs graphql-iyi v0.2.0, and so an iyi release that has the macro method
+`as_written`. **iyi 0.22.0 does not have it**, and stops with
+`undefined macro method 'TypeNode#as_written'`.
 
 ```sh
-iyi get github.com/jwaldrip/graphql-iyi@v0.1.1 --as graphql
-iyi get github.com/jwaldrip/graphql-cql-iyi --as graphql_cql
+iyi get github.com/jwaldrip/graphql-iyi@v0.2.0 --as graphql
+iyi get github.com/jwaldrip/graphql-cql-iyi@v0.2.0 --as graphql_cql
 iyi get github.com/iyilang/db@v0.6.0 --as db
 ```
+
+On iyi 0.22.0, get `@v0.1.1` of both. It declares types and relationships with
+macros instead, and the [changelog](CHANGELOG.md#moving-from-011) has the two side
+by side.
 
 ## Quickstart
 
@@ -31,33 +37,49 @@ This is [`examples/quickstart.iyi`](examples/quickstart.iyi), which CI builds an
 runs against Postgres. The types:
 
 ```iyi examples/quickstart.iyi
+@[Table("users")]
 class User
-  graphql_type
-  graphql_table "users"
-  graphql_row
+  def initialize(@id : ID, @name : String)
+  end
 
-  field id : ID
-  field name : String
+  @[Field]
+  getter id : ID
 
-  has_many posts : Post, foreign_key: "author_id"
-  has_count post_count, of: Post, foreign_key: "author_id"
+  @[Field]
+  getter name : String
+
+  @[Field]
+  def posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil, limit : Int32? = nil) : Later(Array(Post))
+    has_many(self, Post, info, "author_id", where, order_by, limit)
+  end
+
+  @[Field]
+  def post_count(info : Call, where : Filter(Post)? = nil) : Later(Int32 | GraphQLError)
+    has_count(self, Post, info, "author_id", where)
+  end
 end
 
+@[Table("posts")]
 class Post
-  graphql_type
-  graphql_table "posts"
-  graphql_row
+  def initialize(@id : ID, @title : String, @author_id : ID)
+  end
 
-  field id : ID
-  field title : String
-  field author_id : ID
+  @[Field]
+  getter id : ID
 
-  belongs_to author : User, foreign_key: "author_id"
+  @[Field]
+  getter title : String
+
+  @[Field]
+  getter author_id : ID
+
+  @[Field]
+  def author(info : Call) : Later(User | GraphQLError)
+    required(belongs_to(self, User, info, "author_id"))
+  end
 end
 
 class Query
-  graphql_type
-
   @[Field]
   def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Array(User) | GraphQLError)
     all(User, info, where, order_by)
@@ -65,7 +87,8 @@ class Query
 end
 ```
 
-The context holds a `Session`, one per request:
+Each getter marked `@[Field]` is a column of the same name, and each row is built
+through `initialize`. The context holds a `Session`, one per request:
 
 ```iyi examples/quickstart.iyi
 class AppCtx
@@ -124,31 +147,34 @@ select "id", "name" from "users" where "id" in ($1, $2) order by "id" asc  ["1",
 ## Imports
 
 ```iyi
-import graphql/cql::{graphql_table, graphql_row, Filter, Order}
+import graphql/cql::{Table, Filter, Order}
 import graphql_cql/queries::{Session, CqlContext, all, paginate, one}
-import graphql_cql/relations::{belongs_to, has_many, has_one, has_count, has_sum, has_avg, has_min, has_max}
+import graphql_cql/relations::{belongs_to, required, has_many, has_one, has_count, has_sum, has_avg, has_min, has_max}
 import graphql_cql/adapter/postgresql::{open}
 ```
 
 ## Relationships
 
+A relationship is a method marked `@[Field]` with one call in it. The method's
+parameters are the field's arguments, so leave out any you do not want to offer.
+
+| Call | What it answers |
+|---|---|
+| `belongs_to(self, User, info, "author_id")` | `Later(User?)` |
+| `has_one(self, Profile, info, "user_id")` | `Later(Profile?)`, the first by key |
+| `required(belongs_to(...))`, `required(has_one(...))` | `Later(User \| GraphQLError)`: no row is an error |
+| `has_many(self, Post, info, "author_id", where, order_by, limit)` | `Later(Array(Post))` |
+| The same, with `most: 10` | At most 10 per parent, whatever `limit` asks |
+| `has_count(self, Post, info, "author_id", where)` | `Later(Int32 \| GraphQLError)` |
+| `has_sum(Int32?, self, Post, info, "score", "author_id", where)` | `Later(Int32? \| GraphQLError)` |
+
+`has_avg`, `has_min` and `has_max` read like `has_sum`. Ask for a nilable type: a
+parent with no rows gets null.
+
 A foreign key is a column name. It does not have to be a GraphQL field, except
 for `belongs_to`, which reads it from the object.
 
-| Declaration | GraphQL field |
-|---|---|
-| `belongs_to author : User, foreign_key: "author_id"` | `author: User!` |
-| `belongs_to author : User?, foreign_key: "author_id"` | `author: User` |
-| `has_one profile : Profile?, foreign_key: "user_id"` | `profile: Profile`, the first by key |
-| `has_many posts : Post, foreign_key: "author_id"` | `posts(where:, orderBy:, limit:): [Post!]!` |
-| `has_many recent : Post, foreign_key: "author_id", limit: 10` | the same, at most 10 per parent |
-| `has_count post_count, of: Post, foreign_key: "author_id"` | `postCount(where:): Int!` |
-| `has_sum total : Int32?, of: Post, field: "score", foreign_key: "author_id"` | `total(where:): Int` |
-
-`has_avg`, `has_min` and `has_max` read like `has_sum`. Declare them nilable: a
-parent with no rows gets null.
-
-A viewer whom `authorize` hides a field from cannot filter, order or aggregate
+A viewer whom `@[Authorize]` hides a field from cannot filter, order or aggregate
 on it: the answer is `FORBIDDEN` and no statement runs.
 
 A `Session` caches what it loads until the operation ends. After a write in a

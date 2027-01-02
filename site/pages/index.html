@@ -94,24 +94,28 @@
 </section>
 
 <section class="says">
-  <h2>A relationship is one line</h2>
+  <h2>A relationship is one call</h2>
   <div>
     <sample lang="iyi" src="examples/quickstart.iyi">
-class User
-  graphql_type
-  graphql_table "users"
-  graphql_row
+@[Table("posts")]
+class Post
+  # ...
+  @[Field]
+  getter title : String
 
-  field id : ID
-  field name : String
+  @[Field]
+  getter author_id : ID
 
-  has_many posts : Post, foreign_key: "author_id"
-  has_count post_count, of: Post, foreign_key: "author_id"
+  @[Field]
+  def author(info : Call) : Later(User | GraphQLError)
+    required(belongs_to(self, User, info, "author_id"))
+  end
 end
 </sample>
     <div>
-      <p>The class is already the GraphQL type. Name its table, and say how the rows point at each other.</p>
-      <p>A field that <code>authorize</code> hides from a viewer cannot be filtered, ordered or aggregated by them either. The answer is <code>FORBIDDEN</code>, and no statement runs.</p>
+      <p>The class is already the GraphQL type. Name its table, and call for what hangs off each row with the column that joins them.</p>
+      <p>v0.2.0 needs an iyi release with the macro method <code>as_written</code>. iyi 0.22.0 <a href="docs/getting-started.html#install">does not have it</a>.</p>
+      <p>A field that <code>@[Authorize]</code> hides from a viewer cannot be filtered, ordered or aggregated by them either. The answer is <code>FORBIDDEN</code>, and no statement runs.</p>
     </div>
   </div>
 </section>

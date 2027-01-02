@@ -62,14 +62,19 @@ pub class DbStore
   private def once(text : String, args : Array(DBValue)) : Array(Array(Datum)) | GraphQLError | DBError
     @db.retry do
       @db.using_connection do |connection|
-        prepared = connection.build_prepared_statement(text)!
-        defer prepared.close
-        answer = prepared.query(args: args) do |rs|
-          collect(rs).as(Array(Array(Datum)) | GraphQLError | DBError)
-        end
-        answer.as(Array(Array(Datum)) | GraphQLError | DBError)
+        answered(connection.build_prepared_statement(text)!, args).as(Array(Array(Datum)) | GraphQLError | DBError)
       end
     end
+  end
+
+  # Runs *prepared* and closes it. The statement is a parameter because 0.23 refuses a
+  # `defer` in the block that assigned what it closes.
+  private def answered(prepared : S, args : Array(DBValue)) forall S
+    defer prepared.close
+    answer = prepared.query(args: args) do |rs|
+      collect(rs).as(Array(Array(Datum)) | GraphQLError | DBError)
+    end
+    answer.as(Array(Array(Datum)) | GraphQLError | DBError)
   end
 
   private def collect(rs : Db::Core::ResultSet) : Array(Array(Datum)) | GraphQLError | DBError

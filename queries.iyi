@@ -6,13 +6,14 @@ pub import graphql/wire
 pub import graphql/relay
 pub import graphql/dsl
 
-import graphql/cql::{Store, Filter, Order, plan, unchecked, fetch}
+import graphql/cql::{Store, Filter, Order, plan, unchecked, fetch, table_of}
+import graphql/cql/model::{Row}
 import graphql/cql/query::{Plan, Paged}
 import graphql/cql/tree::{Datum}
 import graphql/cql/sql::{Dialect}
 import graphql/execution::{Call, Exec, Loader, Later}
 import graphql/wire::{GraphQLError}
-import graphql/dsl::{Page}
+import graphql/dsl::{Page, name_of}
 import graphql/relay::{Connection}
 import std/time::{Time}
 
@@ -173,7 +174,7 @@ pub def one(t : T.class, info : Call, key : String) : Later(T?) forall T
   orders : Array(Order(T))? = nil
   query = plan(T, info, nil, orders)
   return refused_one(t, query) if query.is_a?(GraphQLError)
-  name = T.gql_table.key
+  name = table_of(T).key
   return refused_one(t, GraphQLError.new("Not allowed to read " + name + ".", "FORBIDDEN")) unless query.access.allows?(name)
   linked(t, info, key)
 end
@@ -194,7 +195,7 @@ end
 
 private def batched(s : Session, info : Call, key : String, t : T.class) : Later(T?) forall T
   store = s.store
-  s.loader(info, "one " + T.gql_name) { key_loader(store, t) }.load(key)
+  s.loader(info, "one " + name_of(T)) { key_loader(store, t) }.load(key)
 end
 
 private def key_loader(store : Store, t : T.class) : Loader(String, T) forall T
@@ -204,7 +205,7 @@ end
 # The rows of *t* for *keys*, by key: what `one` loads, and what a Relay
 # `def self.find(key, ctx)` asks without an operation to batch in.
 pub def by_keys(store : Store, keys : Array(String), t : T.class) : Hash(String, T) | GraphQLError forall T
-  table = T.gql_table
+  table = table_of(T)
   found = {} of String => T
   most = room(store.dialect, unchecked(T), 0)
   return most if most.is_a?(GraphQLError)
@@ -218,7 +219,7 @@ pub def by_keys(store : Store, keys : Array(String), t : T.class) : Hash(String,
     rows = keyed_rows(store, values, t)
     return rows if rows.is_a?(GraphQLError)
     rows.each do |row|
-      found[key_of(row.gql_datum(table.key))] = row
+      found[key_of(Row(T).new(row).gql_datum(table.key))] = row
       nil
     end
   end
@@ -228,7 +229,7 @@ end
 # One key the column cannot hold, such as "abc" against an integer, fails a
 # whole statement: the keys are then asked one at a time, and that one is absent.
 private def keyed_rows(store : Store, values : Array(Datum), t : T.class) : Array(T) | GraphQLError forall T
-  statement = unchecked(T).restrict(T.gql_table.key, values).statement(store.dialect)
+  statement = unchecked(T).restrict(table_of(T).key, values).statement(store.dialect)
   return statement if statement.is_a?(GraphQLError)
   rows = fetch(store, statement, T)
   return rows unless rows.is_a?(GraphQLError) && rows.code == "BAD_USER_INPUT"

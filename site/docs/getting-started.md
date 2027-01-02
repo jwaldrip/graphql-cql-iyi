@@ -2,45 +2,67 @@
 
 ## Install
 
-In a project with an `iyi.mod`, on iyi 0.22.0:
+v0.2.0 needs graphql-iyi v0.2.0, and so an iyi release that has the macro method `as_written`. iyi 0.22.0 does not have it. In a project with an `iyi.mod`:
 
 ```sh README.md
-iyi get github.com/jwaldrip/graphql-iyi@v0.1.1 --as graphql
-iyi get github.com/jwaldrip/graphql-cql-iyi --as graphql_cql
+iyi get github.com/jwaldrip/graphql-iyi@v0.2.0 --as graphql
+iyi get github.com/jwaldrip/graphql-cql-iyi@v0.2.0 --as graphql_cql
 iyi get github.com/iyilang/db@v0.6.0 --as db
 ```
+
+If the compiler stops with `undefined macro method 'TypeNode#as_written'`, your iyi is too old. Get `@v0.1.1` of both instead. It declares types and relationships with macros, and [the changelog](https://github.com/jwaldrip/graphql-cql-iyi/blob/main/CHANGELOG.md#moving-from-011) has the two side by side.
 
 If you have not used graphql-iyi, [start there](https://jwaldrip.github.io/graphql-iyi/docs/getting-started.html): this package only adds the database.
 
 ## Say where the rows are
 
-`graphql_table` names a type's table and `graphql_row` lets it be built from one. Each `field` is a column of the same name.
+`@[Table]` names a type's table. Each getter marked `@[Field]` is a column of the same name, and each row is built through `initialize`, which takes them by name.
 
 ```iyi examples/quickstart.iyi
+@[Table("users")]
 class User
-  graphql_type
-  graphql_table "users"
-  graphql_row
+  def initialize(@id : ID, @name : String)
+  end
 
-  field id : ID
-  field name : String
+  @[Field]
+  getter id : ID
 
-  has_many posts : Post, foreign_key: "author_id"
-  has_count post_count, of: Post, foreign_key: "author_id"
+  @[Field]
+  getter name : String
+
+  @[Field]
+  def posts(info : Call, where : Filter(Post)? = nil, order_by : Array(Order(Post))? = nil, limit : Int32? = nil) : Later(Array(Post))
+    has_many(self, Post, info, "author_id", where, order_by, limit)
+  end
+
+  @[Field]
+  def post_count(info : Call, where : Filter(Post)? = nil) : Later(Int32 | GraphQLError)
+    has_count(self, Post, info, "author_id", where)
+  end
 end
 
+@[Table("posts")]
 class Post
-  graphql_type
-  graphql_table "posts"
-  graphql_row
+  def initialize(@id : ID, @title : String, @author_id : ID)
+  end
 
-  field id : ID
-  field title : String
-  field author_id : ID
+  @[Field]
+  getter id : ID
 
-  belongs_to author : User, foreign_key: "author_id"
+  @[Field]
+  getter title : String
+
+  @[Field]
+  getter author_id : ID
+
+  @[Field]
+  def author(info : Call) : Later(User | GraphQLError)
+    required(belongs_to(self, User, info, "author_id"))
+  end
 end
 ```
+
+[A relationship](relationships.md) is a method with one call in it, and the call is given the column that joins the two tables.
 
 Types that name each other share a file, because iyi's imports cannot form a cycle.
 
@@ -50,8 +72,6 @@ Types that name each other share a file, because iyi's imports cannot form a cyc
 
 ```iyi examples/quickstart.iyi
 class Query
-  graphql_type
-
   @[Field]
   def users(info : Call, where : Filter(User)? = nil, order_by : Array(Order(User))? = nil) : Later(Array(User) | GraphQLError)
     all(User, info, where, order_by)

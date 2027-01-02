@@ -6,5 +6,5 @@ github.com/iyilang/pg v0.6.0 h2:da217d268943f2ec4823fc7a80bc181ffa945e9ebbbe5e7b
 github.com/iyilang/pg v0.6.0/iyi.mod h2:f16791de6d734a38a78a4b4e84631c758a56ee73e258d8b00ebff575dc39c074
 github.com/iyilang/sqlite v0.6.0 h2:649136b19987f07bd4fce3c1a31c0dda021208fc7c37ab27753185838212d4bd
 github.com/iyilang/sqlite v0.6.0/iyi.mod h2:fd2a400b6660ba851213744cc3673de06e187fed7aa43b7a9f8e79eec7a618ff
-github.com/jwaldrip/graphql-iyi v0.1.1 h2:89a2f3db2852158e41bb0409629898e2310cdd91880a88d98543b17629e3b23c
-github.com/jwaldrip/graphql-iyi v0.1.1/iyi.mod h2:1547185025e70271bdc3c3f3b36e640080a73a201bc29ff986a0283d3c3dde28
+github.com/jwaldrip/graphql-iyi v0.1.2-0.20270102134948-de837896f058 h2:f4d24f62323ccc80a8125412b0493e6006e036f6413791bbb4c850acb4d2c62c
+github.com/jwaldrip/graphql-iyi v0.1.2-0.20270102134948-de837896f058/iyi.mod h2:1547185025e70271bdc3c3f3b36e640080a73a201bc29ff986a0283d3c3dde28
